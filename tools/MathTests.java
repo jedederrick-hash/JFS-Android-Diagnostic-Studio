@@ -38,6 +38,9 @@ public class MathTests {
         expect(DiagnosticMath.swipeTarget(7,9,-100,0,64,1.5f),8,0);
         expect(DiagnosticMath.swipeTarget(8,9,-100,0,64,1.5f),-1,0);
         expect(DiagnosticMath.swipeTarget(8,9,100,0,64,1.5f),7,0);
+        expect(DiagnosticMath.swipeTarget(8,10,-100,0,64,1.5f),9,0);
+        expect(DiagnosticMath.swipeTarget(9,10,-100,0,64,1.5f),-1,0);
+        expect(DiagnosticMath.swipeTarget(9,10,100,0,64,1.5f),8,0);
         expect(DiagnosticMath.fahrenheit(0),32,0.0001);
         expect(DiagnosticMath.fahrenheit(26.4),79.52,0.0001);
         expect(DiagnosticMath.inchesHg(1013.25),29.9213,0.0001);

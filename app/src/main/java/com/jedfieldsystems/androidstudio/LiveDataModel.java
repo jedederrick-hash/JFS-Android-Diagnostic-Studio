@@ -57,7 +57,13 @@ final class LiveDataModel {
         final int segment;
         final double systemAgeMs;
         private final double[] values;
+        final double currentRaw;
+        final BatteryTelemetry.Mode currentMode;
         Sample(String utc,long elapsedMs,int segment,double systemAgeMs,double[] values){
+            this(utc,elapsedMs,segment,systemAgeMs,values,Double.NaN,null);
+        }
+        Sample(String utc,long elapsedMs,int segment,double systemAgeMs,double[] values,double currentRaw,BatteryTelemetry.Mode currentMode){
+            this.currentRaw=currentRaw;this.currentMode=currentMode;
             if(values.length!=Channel.values().length)throw new IllegalArgumentException("Channel count");
             this.utc=utc;this.elapsedMs=elapsedMs;this.segment=segment;this.systemAgeMs=systemAgeMs;this.values=values.clone();
         }
@@ -120,12 +126,12 @@ final class LiveDataModel {
     static String exportCsv(List<Sample> rows,List<Channel> channels){
         StringBuilder b=new StringBuilder("timestamp_utc,elapsed_ms,segment,system_age_ms");
         for(Channel c:channels)b.append(',').append(c.key);
-        b.append('\n');
+        b.append(BatteryTelemetry.CSV_HEADER).append('\n');
         for(Sample s:rows){
             b.append(s.utc).append(',').append(s.elapsedMs).append(',').append(s.segment).append(',');
             appendNumber(b,s.systemAgeMs);
             for(Channel c:channels){b.append(',');appendNumber(b,s.get(c));}
-            b.append('\n');
+            b.append(BatteryTelemetry.metadata(s.currentRaw,s.currentMode)).append('\n');
         }
         return b.toString();
     }
@@ -187,7 +193,16 @@ final class LiveDataModel {
                         double x=value(fields,index,"magnetic_x_ut"),y=value(fields,index,"magnetic_y_ut"),z=value(fields,index,"magnetic_z_ut");
                         vals[Channel.MAG_FIELD.ordinal()]=Math.hypot(Math.hypot(x,y),z);
                     }
-                    rows.add(new Sample(utc,elapsed,segment,age,vals));previous=elapsed;
+                    BatteryTelemetry.Mode mode=null;
+                    Integer modeCol=index.get("battery_current_mode");
+                    if(modeCol!=null&&!fields[modeCol].trim().isEmpty()){
+                        mode=BatteryTelemetry.Mode.valueOf(fields[modeCol].trim());
+                        double supplied=value(fields,index,"battery_current_scale_to_ma");
+                        if(supplied!=mode.scale)throw new IllegalArgumentException("Current scale mismatch");
+                    }
+                    double raw=value(fields,index,"battery_current_raw");
+                    if(mode==null&&Double.isFinite(raw))throw new IllegalArgumentException("Raw current without source");
+                    rows.add(new Sample(utc,elapsed,segment,age,vals,raw,mode));previous=elapsed;
                 }catch(RuntimeException e){throw new IOException("Invalid JFS CSV data at line "+line,e);}
             }
             if(rows.isEmpty())throw new IOException("CSV contains no samples");

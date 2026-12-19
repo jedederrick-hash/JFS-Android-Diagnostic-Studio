@@ -21,7 +21,7 @@ import java.util.*;
 public class MainActivity extends Activity implements SensorEventListener {
     private static final int BG=0xff0b1220, PANEL=0xff142237, BORDER=0xff283b51,
         TEAL=0xff42e3c0, TEXT=0xffe8f1fb, MUTED=0xff9bb1c8, AMBER=0xfff4bf65;
-    private static final int IMPORT=41, EXPORT=42, EXPORT_HEALTH=43, IMPORT_GRAPH=44, EXPORT_GRAPH=45, EXPORT_HEALTH_CSV=46, MAX_SAMPLES=3600;
+    private static final int IMPORT=41, EXPORT=42, EXPORT_HEALTH=43, IMPORT_GRAPH=44, EXPORT_GRAPH=45, EXPORT_HEALTH_CSV=46, EXPORT_SERVICE_TXT=47, EXPORT_SERVICE_CSV=48, MAX_SAMPLES=3600;
     private final Handler timer=new Handler(Looper.getMainLooper());
     private final Map<Integer,Reading> readings=new HashMap<>();
     private final Map<Integer,Sensor> sensors=new LinkedHashMap<>();
@@ -41,7 +41,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private float swipeX, swipeY;
     private boolean swipeArmed, swipeCaptured;
     private int swipeTarget=-1;
-    private static final int OVERVIEW=0, INSTRUMENTS=1, HARDWARE=2, TEST_LAB=3, RECORDER=4, ADB=5, HEALTH=6, SETTINGS=7, GRAPHS=8;
+    private static final int OVERVIEW=0, INSTRUMENTS=1, HARDWARE=2, TEST_LAB=3, RECORDER=4, ADB=5, HEALTH=6, SETTINGS=7, GRAPHS=8, SERVICE=9;
     private static final long RECORD_POLL_MS=1000;
     private static final int[] SYSTEM_INTERVAL={500,1000,2000}, DISPLAY_INTERVAL={50,200,500}, CHART_INTERVAL={250,500,1000};
     private static final int[] SENSOR_DELAY={SensorManager.SENSOR_DELAY_GAME,SensorManager.SENSOR_DELAY_UI,SensorManager.SENSOR_DELAY_NORMAL};
@@ -52,6 +52,18 @@ public class MainActivity extends Activity implements SensorEventListener {
     private final Map<Integer,Boolean> sensorRegistered=new HashMap<>();
     private String healthReport="", healthCsv="", pendingHealthExport="";
     private GraphWorkbench workbench;
+    private BatteryTelemetry.Mode currentMode=BatteryTelemetry.Mode.ANDROID_UA;
+    private TextView serviceElectrical,serviceChecks,serviceVendor;
+    private String vendorUtc="", pendingServiceExport="";
+    private final Map<String,String> vendorValues=new LinkedHashMap<>();
+    private boolean vendorLoading=false;
+    private static final String BAT_PATH="/sys/class/power_supply/battery/";
+    private static final String[] VENDOR_FIELDS={"current_now","current_avg","batt_current_ua_now","batt_current_ua_avg","battery_cycle","fg_cycle","fg_asoc","fg_fullcapnom","fg_full_voltage","usb_temp","chg_temp","batt_temp"};
+    private static final String[] SERVICE_ITEMS={"Display","Touchscreen","Audio output","Vibration","Motion / environment sensors","USB / charging","Rear camera","Front camera","Microphone","Fingerprint","Wi-Fi / Bluetooth"};
+    private static final String[] SERVICE_GUIDES={"Inspect solid colors in Test lab.","Trace the grid in Test lab.","Test at low volume; confirm the current media route.","Use the brief vibration button in Test lab.","Observe readings in Instruments; this does not calibrate sensors.","Inspect connector and observe charging/USB inventory; no electrical load test.","Use your camera app and inspect a photo.","Use your camera app and inspect a photo.","Use your own voice recorder app and listen to the recording.","Verify using your normal enrolled-fingerprint unlock; not a security bypass.","Verify normal connection/operation in Android settings."};
+    private static final String[] SERVICE_RESULTS={"NOT TESTED","PASS","ATTENTION","UNAVAILABLE"};
+    private int[] manualResults=new int[SERVICE_ITEMS.length];
+
     private boolean graphLoading=false;
     private TextView healthText, dashSummary, dashHealth, dashStorage;
     private ProgressBar batteryBar, ramBar, storageBar;
@@ -69,7 +81,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private long startElapsed;
     private Snapshot snap=new Snapshot();
     private ToneGenerator tone;
-    private final String[] tabs={"Overview","Instruments","Hardware","Test lab","Recorder","ADB","Health","Settings","Graphs"};
+    private final String[] tabs={"Overview","Instruments","Hardware","Test lab","Recorder","ADB","Health","Settings","Graphs","Service"};
     private final String[] metrics={"Acceleration X (m/s²)","Acceleration Y (m/s²)","Acceleration Z (m/s²)","Inclination (°)","Gyroscope X (rad/s)","Magnetic field (µT)","Pressure (hPa)","Light (lux)","Proximity (cm)","Battery voltage (V)","Battery temperature (°C)","Battery current (mA)","Total acceleration (g)","Linear acceleration (g)","Relative altitude (m)"};
     private final int[] supportedTypes={Sensor.TYPE_ACCELEROMETER,Sensor.TYPE_GYROSCOPE,Sensor.TYPE_MAGNETIC_FIELD,Sensor.TYPE_LIGHT,Sensor.TYPE_PRESSURE,Sensor.TYPE_PROXIMITY,Sensor.TYPE_ROTATION_VECTOR,Sensor.TYPE_GRAVITY,Sensor.TYPE_LINEAR_ACCELERATION};
     private final Runnable tick=new Runnable(){
@@ -109,6 +121,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         Reading(SensorEvent e){v=e.values.clone();nanos=e.timestamp;accuracy=e.accuracy;}
     }
     static final class Snapshot {
+        BatteryTelemetry.Mode currentMode=BatteryTelemetry.Mode.ANDROID_UA;
+        double apiRaw=Double.NaN,apiAverageRaw=Double.NaN,currentRaw=Double.NaN,average=Double.NaN;
         double battery=Double.NaN, voltage=Double.NaN, temp=Double.NaN, current=Double.NaN,
             charge=Double.NaN, memTotal=Double.NaN, memAvailable=Double.NaN, diskFree=Double.NaN,
             diskTotal=Double.NaN, overallCpu=Double.NaN;
@@ -123,6 +137,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         preferences=getSharedPreferences("diagnostic_settings",MODE_PRIVATE);
+        currentMode=BatteryTelemetry.saved(preferences.getString("current_mode","ANDROID_UA"),Build.MANUFACTURER,Build.MODEL,Build.VERSION.SDK_INT);
         profile=Math.max(0,Math.min(PROFILES.length-1,preferences.getInt("profile",0)));
         usUnits=preferences.getBoolean("us_units",false);
         accelerationG=preferences.getBoolean("acceleration_g",false);
@@ -133,6 +148,13 @@ public class MainActivity extends Activity implements SensorEventListener {
             healthReport=state.getString("health_report","");
             healthCsv=state.getString("health_csv","");
             pendingHealthExport=state.getString("pending_health_export","");
+            pendingServiceExport=state.getString("pending_service_export","");
+            int[] restored=state.getIntArray("service_results");
+            if(restored!=null&&restored.length==SERVICE_ITEMS.length)manualResults=restored;
+            vendorUtc=state.getString("vendor_utc","");
+            String[] savedVendor=state.getStringArray("vendor_values");
+            if(savedVendor!=null&&savedVendor.length==VENDOR_FIELDS.length)
+                for(int n=0;n<VENDOR_FIELDS.length;n++)if(savedVendor[n]!=null)vendorValues.put(VENDOR_FIELDS[n],savedVendor[n]);
         }
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(0);
@@ -212,6 +234,10 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override protected void onSaveInstanceState(Bundle out){
         out.putInt("tab",tab);out.putInt("metric",selectedMetric);out.putDouble("pressure_ref",pressureRef);
         out.putString("health_report",healthReport);out.putString("health_csv",healthCsv);out.putString("pending_health_export",pendingHealthExport);
+        out.putString("pending_service_export",pendingServiceExport);out.putIntArray("service_results",manualResults);
+        out.putString("vendor_utc",vendorUtc);
+        String[] savedVendor=new String[VENDOR_FIELDS.length];for(int n=0;n<VENDOR_FIELDS.length;n++)savedVendor[n]=vendorValues.get(VENDOR_FIELDS[n]);
+        out.putStringArray("vendor_values",savedVendor);
         super.onSaveInstanceState(out);
     }
 
@@ -309,7 +335,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void showTab(int i){
         if(tab==GRAPHS&&workbench!=null)workbench.detach();
         tab=i;activeTouchGrid=null;page.removeAllViews();pageScroll.scrollTo(0,0);nav.removeAllViews();dashBattery=dashMemory=dashCpu=dashThermal=instrumentText=recorderText=gpuText=null;trend=null;gauge=null;
-        healthText=dashSummary=dashHealth=dashStorage=null;batteryBar=ramBar=storageBar=null;
+        healthText=dashSummary=dashHealth=dashStorage=serviceElectrical=serviceChecks=serviceVendor=null;batteryBar=ramBar=storageBar=null;
         for(int j=0;j<tabs.length;j++){
             final int k=j;TextView b=label(tabs[j],14,j==i?BG:MUTED,true);
             b.setGravity(Gravity.CENTER);b.setPadding(dp(14),0,dp(14),0);
@@ -330,6 +356,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             case HEALTH: healthPage();break;
             case SETTINGS: settingsPage();break;
             case GRAPHS: graphPage();break;
+            case SERVICE: servicePage();break;
             default: throw new IllegalArgumentException("Unknown category");
         }
         refresh();refreshInstruments();
@@ -352,6 +379,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         dashSummary=body(card("DEVICE STATUS"),"Waiting for sample…");
         LinearLayout health=card("SYSTEM HEALTH");
         dashHealth=body(health,"Waiting for sample…");
+        button(health,"Open service bench",()->showTab(SERVICE));
         button(health,"Open health scan",()->showTab(HEALTH));
         button(health,"Live data graphs",()->showTab(GRAPHS));
         LinearLayout electrical=card("ELECTRICAL");
@@ -420,7 +448,162 @@ public class MainActivity extends Activity implements SensorEventListener {
         settingChoice(units,"Acceleration axes",new String[]{"m/s²","g"},accelerationG?1:0,pos->{
             accelerationG=pos==1;preferences.edit().putBoolean("acceleration_g",accelerationG).apply();
         });
-        hint("CSV files retain their original SI-based schema regardless of display units. Health scans retain the units selected when the scan was captured. No settings outside this app are changed.");
+        button(card("BATTERY CURRENT"),"Choose current source / scaling",this::chooseCurrentMode);
+        hint("CSV files retain canonical SI measurement units regardless of display units. Health scans retain the units selected when the scan was captured. No settings outside this app are changed.");
+    }
+    private void chooseCurrentMode(){
+        if(recording){toast("Stop the recorder before changing the current profile");return;}
+        final List<BatteryTelemetry.Mode> choices=new ArrayList<>();
+        for(BatteryTelemetry.Mode m:BatteryTelemetry.Mode.values())
+            if(BatteryTelemetry.eligible(m,Build.MANUFACTURER,Build.MODEL,Build.VERSION.SDK_INT))choices.add(m);
+        String[] names=new String[choices.size()];
+        for(int i=0;i<names.length;i++)names[i]=choices.get(i).label;
+        new AlertDialog.Builder(this).setTitle("Battery current interpretation")
+            .setSingleChoiceItems(names,choices.indexOf(currentMode),(d,i)->{
+                d.dismiss();BatteryTelemetry.Mode mode=choices.get(i);
+                if(mode==currentMode)return;
+                String detail=mode==BatteryTelemetry.Mode.S10E_RAW_MA?
+                    "Experimental SM-G970U / Android 12 profile. Treats raw Android API integers as mA. Your ADB readings establish different sysfs units, but have not proven the API scaling. Validate against simultaneous readings before trusting watts.":
+                    mode==BatteryTelemetry.Mode.SAMSUNG_SYSFS_UA?
+                    "Read the explicit Samsung microamp attributes. Android app permissions may deny access; current will be unavailable, not silently substituted.":
+                    "Use the documented Android API microamp convention.";
+                new AlertDialog.Builder(this).setTitle("Change current interpretation?")
+                    .setMessage(detail+"\n\nUnsaved live graph samples will be cleared to prevent mixing scales. Saved recordings and imported playback remain unchanged.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Apply",(a,b)->{
+                        if(recording)return;
+                        currentMode=mode;preferences.edit().putString("current_mode",mode.name()).apply();
+                        if(workbench!=null)workbench.resetCurrentCalibration();
+                        if(trend!=null)trend.clear();
+                        snap=collect();refresh();refreshInstruments();
+                    }).show();
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private String electricalDetails(){
+        return fmt(snap.battery,0)+" %  ·  "+snap.batteryState+" / "+snap.plugged
+            +"\nVoltage: "+fmt(snap.voltage,3)+" V   •   "+temperature(snap.temp)
+            +"\nAPI raw now: "+fmt(snap.apiRaw,0)+"  |  avg: "+fmt(snap.apiAverageRaw,0)
+            +"\nSelected raw now: "+fmt(snap.currentRaw,0)
+            +"\nSource: "+snap.currentMode.source()+"\nInterpretation: "+snap.currentMode.label
+            +"\nMultiplier to mA: "+snap.currentMode.scale
+            +"\nNet current: "+fmt(snap.current,3)+" mA  |  avg: "+fmt(snap.average,3)+" mA"
+            +"\nEstimated net battery power: "+fmt(DiagnosticMath.batteryWatts(snap.voltage,snap.current),4)+" W"
+            +"\nCharge counter: "+fmt(snap.charge,0)+" mAh\nReported health: "+snap.health
+            +"\nPositive = into battery, negative = out (reported convention). Not USB input power.";
+    }
+    private String serviceIdentity(){
+        return Build.MANUFACTURER+" "+Build.MODEL+"\nAndroid "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT
+            +"\nFirmware: "+Build.DISPLAY+"\nSecurity patch: "+Build.VERSION.SECURITY_PATCH
+            +"\nBoard: "+Build.BOARD+" / "+Build.HARDWARE+"\nKernel: "+System.getProperty("os.version");
+    }
+    private String vendorUnit(String key){
+        if(key.startsWith("batt_current_ua"))return "µA (named vendor attribute)";
+        if(key.equals("current_now")||key.equals("current_avg"))
+            return BatteryTelemetry.eligible(BatteryTelemetry.Mode.S10E_RAW_MA,Build.MANUFACTURER,Build.MODEL,Build.VERSION.SDK_INT)?
+                "raw; mA observed on user's S10e ADB tests":"raw; units unverified";
+        return "raw; meaning/units not validated";
+    }
+    private String vendorDetails(){
+        if(vendorValues.isEmpty())return vendorLoading?"Reading allowlisted attributes…":"No vendor snapshot captured. Values may be restricted to ADB or system services.";
+        StringBuilder b=new StringBuilder(vendorUtc+" UTC • static app-context read\n");
+        for(String key:VENDOR_FIELDS)b.append(key).append(": ").append(vendorValues.getOrDefault(key,"Unavailable"))
+            .append(" [").append(vendorUnit(key)).append("]\n");
+        return b.append("\nCycle and fuel-gauge fields are vendor-reported, not a verified capacity or wear test.").toString();
+    }
+    private void readVendorSnapshot(){
+        if(vendorLoading)return;
+        vendorLoading=true;if(serviceVendor!=null)serviceVendor.setText("Reading allowlisted attributes…");
+        new Thread(()->{
+            Map<String,String> result=new LinkedHashMap<>();String captured=utc();
+            for(String key:VENDOR_FIELDS){
+                try(BufferedReader reader=new BufferedReader(new FileReader(BAT_PATH+key))){
+                    String raw=reader.readLine();
+                    result.put(key,raw==null||raw.trim().isEmpty()?"Unavailable (empty)":raw.trim().substring(0,Math.min(256,raw.trim().length())));
+                }catch(IOException|SecurityException e){result.put(key,"Unavailable (restricted or absent)");}
+            }
+            runOnUiThread(()->{
+                if(isDestroyed())return;
+                vendorLoading=false;vendorUtc=captured;vendorValues.clear();vendorValues.putAll(result);
+                if(serviceVendor!=null)serviceVendor.setText(vendorDetails());
+            });
+        },"JFS-battery-readonly").start();
+    }
+    private void refreshService(){
+        if(serviceElectrical!=null)serviceElectrical.setText(electricalDetails());
+        if(serviceChecks!=null)serviceChecks.setText(checkSummary(systemChecks())+"\nAndroid-reported checks only; not component certification.");
+    }
+    private void servicePage(){
+        heading("JFS Service Bench");
+        hint("Technician inspection • read-only measurements • manual results");
+        body(card("DEVICE / FIRMWARE"),serviceIdentity());
+        LinearLayout inventory=card("CAPABILITY INVENTORY");
+        StringBuilder flags=new StringBuilder();
+        for(String f:new String[]{"camera.any","camera.front","microphone","fingerprint","wifi","bluetooth","nfc","usb.host","sensor.accelerometer","sensor.gyroscope","sensor.barometer"}){
+            flags.append(f).append(": ").append(getPackageManager().hasSystemFeature("android.hardware."+f)?"reported":"not reported").append('\n');
+        }
+        body(inventory,flags.toString()+"Reported features are not test results.");
+        button(inventory,"Full hardware inventory",()->showTab(HARDWARE));
+        LinearLayout system=card("AUTOMATIC OBSERVATIONS");serviceChecks=body(system,"");
+        button(system,"Open detailed health scan",()->showTab(HEALTH));
+        LinearLayout power=card("BATTERY & CHARGING");serviceElectrical=body(power,"");
+        button(power,"Current source / scaling",this::chooseCurrentMode);
+        button(power,"Open live graphs",()->showTab(GRAPHS));
+        if("samsung".equalsIgnoreCase(Build.MANUFACTURER)){
+            LinearLayout vendor=card("SAMSUNG VENDOR INFORMATION");serviceVendor=body(vendor,vendorDetails());
+            button(vendor,"Read vendor snapshot",this::readVendorSnapshot);
+            button(vendor,"Open PC / ADB snapshot",()->showTab(ADB));
+        }
+        LinearLayout tools=card("COMPONENT TESTS");
+        button(tools,"Display / touch / audio / vibration",()->showTab(TEST_LAB));
+        button(tools,"Sensors / instruments",()->showTab(INSTRUMENTS));
+        button(tools,"Hardware inventory / USB",()->showTab(HARDWARE));
+        LinearLayout checks=card("TECHNICIAN CHECKLIST");
+        int done=0;for(int r:manualResults)if(r!=0)done++;
+        body(checks,done+" of "+SERVICE_ITEMS.length+" recorded. Mark only after performing the check. Manual judgments are not automated results.");
+        for(int i=0;i<SERVICE_ITEMS.length;i++){
+            final int n=i;
+            body(checks,SERVICE_ITEMS[i]+" — "+SERVICE_GUIDES[i]);
+            button(checks,SERVICE_ITEMS[i]+" · "+SERVICE_RESULTS[manualResults[i]],()->new AlertDialog.Builder(this)
+                .setTitle(SERVICE_ITEMS[n]).setSingleChoiceItems(SERVICE_RESULTS,manualResults[n],(dialog,which)->{
+                    manualResults[n]=which;dialog.dismiss();int scroll=pageScroll.getScrollY();showTab(SERVICE);pageScroll.post(()->{if(tab==SERVICE)pageScroll.scrollTo(0,scroll);});
+                }).setNegativeButton("Cancel",null).show());
+        }
+        button(checks,"Reset checklist",()->new AlertDialog.Builder(this).setTitle("Reset technician results?")
+            .setMessage("Clears the current manual checklist only. Exported reports and saved data are unaffected.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Reset",(d,w)->{Arrays.fill(manualResults,0);showTab(SERVICE);}).show());
+        LinearLayout reports=card("SERVICE REPORT");
+        body(reports,"Export captures a fresh system sample, the current manual results and the last vendor snapshot, if available. Checklist is in-memory for this app session; export before closing.");
+        button(reports,"Export service report · TXT",()->exportService(false));
+        button(reports,"Export service report · CSV",()->exportService(true));
+        hint("Independent JFS diagnostic workspace. No Samsung internal credentials, service-mode commands, calibration or firmware writes. Feature availability does not prove functionality.");
+    }
+    private void exportService(boolean asCsv){
+        if(recording){toast("Stop the recorder before exporting");return;}
+        snap=collect();refresh();String time=utc();
+        if(asCsv){
+            StringBuilder b=new StringBuilder(makeHealthCsv(time));
+            healthCsvRow(b,time,"Identity","Firmware","INFO",Build.DISPLAY,"","Security patch "+Build.VERSION.SECURITY_PATCH);
+            healthCsvRow(b,time,"Identity","Board/hardware","INFO",Build.BOARD+" / "+Build.HARDWARE,"","Kernel "+System.getProperty("os.version"));
+            healthCsvRow(b,time,"Electrical","Android API current raw","INFO",decimalCsv(snap.apiRaw),"raw","API documented µA; interpretation may differ by device");
+            healthCsvRow(b,time,"Electrical","Android API average raw","INFO",decimalCsv(snap.apiAverageRaw),"raw","");
+            healthCsvRow(b,time,"Electrical","Selected raw current","INFO",decimalCsv(snap.currentRaw),"raw",snap.currentMode.name()+" / "+snap.currentMode.source()+" / multiplier "+snap.currentMode.scale);
+            healthCsvRow(b,time,"Electrical","Net battery current","INFO",decimalCsv(snap.current),"mA",snap.currentMode.label);
+            healthCsvRow(b,time,"Electrical","Average current","INFO",decimalCsv(snap.average),"mA",snap.currentMode.label);
+            healthCsvRow(b,time,"Electrical","Estimated net battery power","INFO",decimalCsv(DiagnosticMath.batteryWatts(snap.voltage,snap.current)),"W","Not USB input power");
+            healthCsvRow(b,time,"Electrical","Charge counter","INFO",decimalCsv(snap.charge),"mAh","");
+            for(int i=0;i<SERVICE_ITEMS.length;i++)healthCsvRow(b,time,"Manual technician result",SERVICE_ITEMS[i],SERVICE_RESULTS[manualResults[i]],"","",SERVICE_GUIDES[i]);
+            for(Map.Entry<String,String> entry:vendorValues.entrySet())healthCsvRow(b,vendorUtc,"Vendor snapshot",entry.getKey(),entry.getValue().startsWith("Unavailable")?"UNAVAILABLE":"RAW",entry.getValue(),vendorUnit(entry.getKey()),"Static app-context read");
+            pendingServiceExport=b.toString();
+        }else{
+            StringBuilder b=new StringBuilder("JFS SERVICE BENCH v0.3.1\n").append(time).append(" UTC\n").append(serviceIdentity())
+                .append("\n\n").append(electricalDetails()).append("\n\n").append(makeHealthReport(time)).append("\n\nTECHNICIAN CHECKLIST (manual)\n");
+            for(int i=0;i<SERVICE_ITEMS.length;i++)b.append(SERVICE_ITEMS[i]).append(": ").append(SERVICE_RESULTS[manualResults[i]]).append('\n');
+            b.append("\nVENDOR SNAPSHOT\n").append(vendorDetails());
+            pendingServiceExport=b.toString();
+        }
+        Intent p=new Intent(Intent.ACTION_CREATE_DOCUMENT);p.setType(asCsv?"text/csv":"text/plain");p.addCategory(Intent.CATEGORY_OPENABLE);
+        p.putExtra(Intent.EXTRA_TITLE,"JFS_Service_"+new SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+(asCsv?".csv":".txt"));
+        try{startActivityForResult(p,asCsv?EXPORT_SERVICE_CSV:EXPORT_SERVICE_TXT);}
+        catch(RuntimeException e){pendingServiceExport="";toast("File picker unavailable");}
     }
     private void instruments(){
         heading("Sensor instruments");hint("Live sensors • "+PROFILES[profile]+" • display target "+DISPLAY_INTERVAL[profile]+" ms; actual hardware event rate varies");
@@ -483,7 +666,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
             values[c.ordinal()]=Double.isFinite(v)?v:Double.NaN;
         }
-        return new LiveDataModel.Sample(utc(),elapsed,segment,snap.sampledElapsed<0?Double.NaN:Math.max(0,now-snap.sampledElapsed),values);
+        return new LiveDataModel.Sample(utc(),elapsed,segment,snap.sampledElapsed<0?Double.NaN:Math.max(0,now-snap.sampledElapsed),values,snap.currentRaw,snap.currentMode);
     }
     private void chooseGraphSession(){
         if(graphLoading){toast("A CSV is already loading");return;}
@@ -527,7 +710,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void exportGraphCsv(String contents){
         if(recording){toast("Stop the recorder before exporting");return;}
         File f=pendingGraphFile();
-        try(OutputStream out=new FileOutputStream(f)){out.write(contents.getBytes(StandardCharsets.UTF_8));}
+        try(OutputStream out=new FileOutputStream(f)){out.write(("\uFEFF"+contents).getBytes(StandardCharsets.UTF_8));}
         catch(IOException e){clearPendingGraphExport();toast("Could not prepare CSV: "+e.getMessage());return;}
         Intent p=new Intent(Intent.ACTION_CREATE_DOCUMENT);p.setType("text/csv");p.addCategory(Intent.CATEGORY_OPENABLE);
         p.putExtra(Intent.EXTRA_TITLE,"JFS_Graph_"+new SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+".csv");
@@ -624,7 +807,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         recorderText=body(b,recordNote);
         button(b,"Start new recording",()->{
             if(recording){toast("A session is already running");return;}
-            csv=new StringBuilder("timestamp_utc,elapsed_ms,battery_percent,voltage_v,battery_temp_c,current_ma,charge_mah,available_ram_mib,storage_free_gib,cpu_total_percent,accel_x_m_s2,accel_y_m_s2,accel_z_m_s2,accel_age_ms,gyro_x_rad_s,gyro_y_rad_s,gyro_z_rad_s,gyro_age_ms,magnetic_x_ut,magnetic_y_ut,magnetic_z_ut,mag_age_ms,pressure_hpa,pressure_age_ms,light_lux,light_age_ms,proximity_cm,proximity_age_ms,inclination_deg,magnetic_heading_deg,total_accel_g,linear_accel_g,altitude_reference_hpa,relative_altitude_m\n");
+            csv=new StringBuilder("\uFEFFtimestamp_utc,elapsed_ms,battery_percent,voltage_v,battery_temp_c,current_ma,charge_mah,available_ram_mib,storage_free_gib,cpu_total_percent,accel_x_m_s2,accel_y_m_s2,accel_z_m_s2,accel_age_ms,gyro_x_rad_s,gyro_y_rad_s,gyro_z_rad_s,gyro_age_ms,magnetic_x_ut,magnetic_y_ut,magnetic_z_ut,mag_age_ms,pressure_hpa,pressure_age_ms,light_lux,light_age_ms,proximity_cm,proximity_age_ms,inclination_deg,magnetic_heading_deg,total_accel_g,linear_accel_g,altitude_reference_hpa,relative_altitude_m"+BatteryTelemetry.CSV_HEADER+"\n");
             sampleCount=0;startElapsed=SystemClock.elapsedRealtime();
             sessionName="JFS_"+new SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+".csv";
             recording=true;recordNote="Recording";restartPolling();timer.removeCallbacks(recordTick);timer.post(recordTick);refresh();
@@ -666,7 +849,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             for(int j=0;j<3;j++)number(row,value(type,j));number(row,ageMs(type));
         }
         for(int type:new int[]{Sensor.TYPE_PRESSURE,Sensor.TYPE_LIGHT,Sensor.TYPE_PROXIMITY}){number(row,value(type,0));number(row,ageMs(type));}
-        number(row,inclination());number(row,headingMag());number(row,magnitude(Sensor.TYPE_ACCELEROMETER)/9.80665);number(row,magnitude(Sensor.TYPE_LINEAR_ACCELERATION)/9.80665);number(row,pressureRef);number(row,DiagnosticMath.relativeAltitude(value(Sensor.TYPE_PRESSURE,0),pressureRef));csv.append(row).append('\n');sampleCount++;
+        number(row,inclination());number(row,headingMag());number(row,magnitude(Sensor.TYPE_ACCELEROMETER)/9.80665);number(row,magnitude(Sensor.TYPE_LINEAR_ACCELERATION)/9.80665);number(row,pressureRef);number(row,DiagnosticMath.relativeAltitude(value(Sensor.TYPE_PRESSURE,0),pressureRef));row.append(BatteryTelemetry.metadata(snap.currentRaw,snap.currentMode));csv.append(row).append('\n');sampleCount++;
         if(sampleCount>=MAX_SAMPLES){stopRecording("Sample limit reached");if(tab==4)showTab(4);}
     }
     private void number(StringBuilder b,double v){b.append(',');if(Double.isFinite(v))b.append(String.format(Locale.US,"%.4f",v));}
@@ -697,6 +880,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         if(result!=RESULT_OK||data==null||data.getData()==null){
             if(request==EXPORT_HEALTH||request==EXPORT_HEALTH_CSV)pendingHealthExport="";
             if(request==EXPORT_GRAPH)clearPendingGraphExport();
+            if(request==EXPORT_SERVICE_TXT||request==EXPORT_SERVICE_CSV)pendingServiceExport="";
             return;
         }
         Uri uri=data.getData();
@@ -715,15 +899,20 @@ public class MainActivity extends Activity implements SensorEventListener {
             }else if((request==EXPORT_HEALTH||request==EXPORT_HEALTH_CSV)&&!pendingHealthExport.isEmpty()){
                 try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
                     if(out==null)throw new IOException("Destination not writable");
-                    out.write(pendingHealthExport.getBytes(StandardCharsets.UTF_8));
+                    out.write(((request==EXPORT_HEALTH_CSV?"\uFEFF":"")+pendingHealthExport).getBytes(StandardCharsets.UTF_8));
                 }pendingHealthExport="";toast("Health scan exported");
+            }else if((request==EXPORT_SERVICE_TXT||request==EXPORT_SERVICE_CSV)&&!pendingServiceExport.isEmpty()){
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new IOException("Destination not writable");
+                    out.write(((request==EXPORT_SERVICE_CSV?"\uFEFF":"")+pendingServiceExport).getBytes(StandardCharsets.UTF_8));
+                }pendingServiceExport="";toast("Service report exported");
             }else if(request==EXPORT&&selectedSession!=null&&selectedSession.isFile()){
                 try(InputStream in=new FileInputStream(selectedSession);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
                     if(out==null)throw new IOException("Destination not writable");
                     byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
                 }toast("CSV exported");
             }
-        }catch(Exception e){if(request==EXPORT_HEALTH||request==EXPORT_HEALTH_CSV)pendingHealthExport="";toast("File operation failed: "+e.getMessage());}
+        }catch(Exception e){if(request==EXPORT_HEALTH||request==EXPORT_HEALTH_CSV)pendingHealthExport="";if(request==EXPORT_SERVICE_TXT||request==EXPORT_SERVICE_CSV)pendingServiceExport="";toast("File operation failed: "+e.getMessage());}
     }
 
     private Snapshot collect(){
@@ -740,11 +929,15 @@ public class MainActivity extends Activity implements SensorEventListener {
             s.healthCode=b.getIntExtra(BatteryManager.EXTRA_HEALTH,-1);
             switch(s.healthCode){case BatteryManager.BATTERY_HEALTH_GOOD:s.health="Good (reported status, not capacity health)";break;case BatteryManager.BATTERY_HEALTH_OVERHEAT:s.health="Overheat";break;case BatteryManager.BATTERY_HEALTH_COLD:s.health="Cold";break;case BatteryManager.BATTERY_HEALTH_DEAD:s.health="Dead";break;case BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE:s.health="Overvoltage";break;case BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE:s.health="Unspecified failure";break;default:break;}
         }
-        if(bm!=null)try{
-            int current=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW), c=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
-            if(current!=Integer.MIN_VALUE)s.current=current/1000.0;
-            if(c!=Integer.MIN_VALUE&&c>=0)s.charge=c/1000.0;
-        }catch(Exception ignored){}
+        s.currentMode=currentMode;
+        if(bm!=null){
+            try{s.apiRaw=BatteryTelemetry.rawApi(bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW));}catch(RuntimeException ignored){}
+            try{s.apiAverageRaw=BatteryTelemetry.rawApi(bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE));}catch(RuntimeException ignored){}
+            try{int c=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);if(c!=Integer.MIN_VALUE&&c>=0)s.charge=c/1000.0;}catch(RuntimeException ignored){}
+        }
+        s.currentRaw=currentMode==BatteryTelemetry.Mode.SAMSUNG_SYSFS_UA?BatteryTelemetry.parseRaw(read(BAT_PATH+"batt_current_ua_now")):s.apiRaw;
+        double avgRaw=currentMode==BatteryTelemetry.Mode.SAMSUNG_SYSFS_UA?BatteryTelemetry.parseRaw(read(BAT_PATH+"batt_current_ua_avg")):s.apiAverageRaw;
+        s.current=BatteryTelemetry.normalize(s.currentRaw,currentMode);s.average=BatteryTelemetry.normalize(avgRaw,currentMode);
         if(am!=null){ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);s.memTotal=m.totalMem;s.memAvailable=m.availMem;s.memoryThreshold=m.threshold;s.lowMemory=m.lowMemory;s.memoryReported=Double.isFinite(DiagnosticMath.availablePercent(m.availMem,m.totalMem));}
         try{StatFs f=new StatFs(getFilesDir().getAbsolutePath());s.diskFree=f.getAvailableBytes();s.diskTotal=f.getTotalBytes();}catch(Exception ignored){}
         if(pm!=null&&Build.VERSION.SDK_INT>=29){
@@ -775,14 +968,15 @@ public class MainActivity extends Activity implements SensorEventListener {
         try(BufferedReader r=new BufferedReader(new FileReader(file))){String x=r.readLine();return x==null?"":x.trim();}catch(Exception e){return "";}
     }
     private void refresh(){
-        if(status!=null)status.setText("v0.3.0  •  "+(foreground?"LIVE / "+PROFILES[profile]:"PAUSED")+"  •  "+(recording?"REC "+sampleCount:"LOCAL / OFFLINE"));
+        if(status!=null)status.setText("v0.3.1  •  "+(foreground?"LIVE / "+PROFILES[profile]:"PAUSED")+"  •  "+(recording?"REC "+sampleCount:"LOCAL / OFFLINE"));
         if(dashSummary!=null)dashSummary.setText("Uptime: "+uptime(snap.sampledElapsed)+"\nSnapshot: "+(snap.sampledWall>0?new SimpleDateFormat("HH:mm:ss.SSS",Locale.US).format(new Date(snap.sampledWall)):"N/A")+" local\nAndroid battery saver: "+(snap.powerStateKnown?(snap.powerSaver?"On":"Off"):"N/A"));
         if(dashHealth!=null){
             DiagnosticMath.Check[] checks=systemChecks();
             dashHealth.setText(checkSummary(checks));
             dashHealth.setTextColor(Arrays.asList(checks).contains(DiagnosticMath.Check.ATTENTION)?AMBER:TEXT);
         }
-        if(dashBattery!=null)dashBattery.setText(fmt(snap.battery,0)+" %    "+snap.batteryState+" / "+snap.plugged+"\nVoltage "+fmt(snap.voltage,3)+" V  •  Current "+fmt(snap.current,0)+" mA\nEstimated net battery power "+fmt(DiagnosticMath.batteryWatts(snap.voltage,snap.current),2)+" W (+ into battery; − out)\nBattery "+temperature(snap.temp)+"  •  Charge "+fmt(snap.charge,0)+" mAh\nHealth: "+snap.health);
+        refreshService();
+        if(dashBattery!=null)dashBattery.setText(fmt(snap.battery,0)+" %    "+snap.batteryState+" / "+snap.plugged+"\nVoltage "+fmt(snap.voltage,3)+" V  •  Current "+fmt(snap.current,0)+" mA\nEstimated net battery power "+fmt(DiagnosticMath.batteryWatts(snap.voltage,snap.current),2)+" W (+ into battery; − out)\nBattery "+temperature(snap.temp)+"  •  Charge "+fmt(snap.charge,0)+" mAh\nCurrent source: "+snap.currentMode.label+"\nHealth: "+snap.health);
         setMeter(batteryBar,snap.battery);
         if(dashMemory!=null)dashMemory.setText("Available "+fmt(snap.memAvailable/1073741824,2)+" / "+fmt(snap.memTotal/1073741824,2)+" GiB ("+fmt(DiagnosticMath.availablePercent(snap.memAvailable,snap.memTotal),1)+" %)\nAndroid low-memory status: "+(snap.memoryReported?(snap.lowMemory?"Low":"Normal"):"N/A"));
         setMeter(ramBar,DiagnosticMath.availablePercent(snap.memAvailable,snap.memTotal));
@@ -884,7 +1078,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
     private String makeHealthReport(String scanUtc){
         DiagnosticMath.Check[] checks=systemChecks();
-        StringBuilder b=new StringBuilder("JFS ANDROID HEALTH SCAN v0.3.0\n")
+        StringBuilder b=new StringBuilder("JFS ANDROID HEALTH SCAN v0.3.1\n")
             .append(scanUtc).append(" UTC\n").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
             .append(" / Android ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
             .append("Uptime: ").append(uptime(snap.sampledElapsed)).append("\n")

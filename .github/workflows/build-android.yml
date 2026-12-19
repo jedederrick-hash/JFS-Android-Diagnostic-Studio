@@ -30,9 +30,10 @@ jobs:
       - name: Run calculation tests
         run: |
           mkdir -p math-tests
-          javac --release 17 -d math-tests app/src/main/java/com/jedfieldsystems/androidstudio/DiagnosticMath.java app/src/main/java/com/jedfieldsystems/androidstudio/LiveDataModel.java tools/MathTests.java tools/LiveDataTests.java
+          javac --release 17 -d math-tests app/src/main/java/com/jedfieldsystems/androidstudio/DiagnosticMath.java app/src/main/java/com/jedfieldsystems/androidstudio/LiveDataModel.java app/src/main/java/com/jedfieldsystems/androidstudio/BatteryTelemetry.java tools/MathTests.java tools/LiveDataTests.java tools/BatteryTelemetryTests.java
           java -cp math-tests com.jedfieldsystems.androidstudio.MathTests
           java -cp math-tests com.jedfieldsystems.androidstudio.LiveDataTests
+          java -cp math-tests com.jedfieldsystems.androidstudio.BatteryTelemetryTests
       - name: Compile and package debug APK
         run: gradle --no-daemon :app:assembleDebug :app:lintDebug
       - name: Sign APK with persistent JFS certificate and verify

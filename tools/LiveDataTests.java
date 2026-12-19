@@ -53,7 +53,7 @@ public class LiveDataTests {
         for(int i=0;i<700;i++)buffer.append(sample(i,0,4,0));
         require(buffer.snapshot().rows.size()==LIVE_MAX_ROWS,"Hard row limit");
         String exported=exportCsv(data,Arrays.asList(Channel.VOLTAGE,Channel.CURRENT,Channel.POWER));
-        require(exported.startsWith("timestamp_utc,elapsed_ms,segment,system_age_ms,voltage_v,current_ma,battery_power_w\n"),"Selected channel CSV schema");
+        require(exported.startsWith("timestamp_utc,elapsed_ms,segment,system_age_ms,voltage_v,current_ma,battery_power_w"+BatteryTelemetry.CSV_HEADER+"\n"),"Selected channel CSV schema");
         Session parsed=read(new ByteArrayInputStream(exported.getBytes(StandardCharsets.UTF_8)));
         require(parsed.rows.size()==4&&parsed.rows.get(3).segment==1,"Round-trip segments");
         require(parsed.rows.get(2).elapsedMs==500,"Round-trip elapsed time");
@@ -61,6 +61,16 @@ public class LiveDataTests {
         require(Double.isNaN(parsed.rows.get(2).get(Channel.VOLTAGE)),"Round-trip blank");
         expect(parsed.rows.get(1).get(Channel.POWER),-.84,1e-12);
         expect(parsed.rows.get(3).systemAgeMs,42,0);
+        require(parsed.rows.get(0).currentMode==null,"Legacy metadata stays unknown");
+        String header="timestamp_utc,elapsed_ms,voltage_v,current_ma"+BatteryTelemetry.CSV_HEADER+"\n";
+        Session candidate=parse(header+T+",0,4.2,-782,-782,1.0,S10E_RAW_MA\n");
+        require(candidate.rows.get(0).currentMode==BatteryTelemetry.Mode.S10E_RAW_MA,"Candidate interpretation preserved");
+        expect(candidate.rows.get(0).currentRaw,-782,0);
+        Session candidateRoundTrip=parse(exportCsv(candidate.rows,Arrays.asList(Channel.VOLTAGE,Channel.CURRENT,Channel.POWER)));
+        require(candidateRoundTrip.rows.get(0).currentMode==BatteryTelemetry.Mode.S10E_RAW_MA,"Candidate provenance roundtrip");
+        expect(candidateRoundTrip.rows.get(0).get(Channel.POWER),-3.2844,1e-12);
+        rejects(header+T+",0,4.2,-782,-782,0.001,S10E_RAW_MA\n");
+        rejects(header+T+",0,4.2,-782,-782,1.0,UNKNOWN\n");
         // Same columns as legacy recorder (including the three magnetic axes).
         String legacy="timestamp_utc,elapsed_ms,battery_percent,voltage_v,battery_temp_c,current_ma,charge_mah,available_ram_mib,storage_free_gib,cpu_total_percent,accel_x_m_s2,accel_y_m_s2,accel_z_m_s2,accel_age_ms,gyro_x_rad_s,gyro_y_rad_s,gyro_z_rad_s,gyro_age_ms,magnetic_x_ut,magnetic_y_ut,magnetic_z_ut,mag_age_ms,pressure_hpa,pressure_age_ms,light_lux,light_age_ms,proximity_cm,proximity_age_ms,inclination_deg,magnetic_heading_deg,total_accel_g,linear_accel_g,altitude_reference_hpa,relative_altitude_m\n";
         String legacyRow=T+",0,100,4.295,26.1,-200,3000,2416,93.4,,0,0,9.80665,40,0,0,0,50,3,4,0,40,998.9,40,10,2080,5,52000,0,180,1,0,998.9,0\n";

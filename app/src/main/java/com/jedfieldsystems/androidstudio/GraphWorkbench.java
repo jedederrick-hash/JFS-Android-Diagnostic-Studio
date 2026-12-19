@@ -103,6 +103,10 @@ final class GraphWorkbench {
         scrubbing=false;
         if(container!=null)render();
     }
+    void resetCurrentCalibration(){
+        pauseAll();live.clear();liveSession=live.snapshot();liveOrigin=-1;lastCapture=-1;segment=0;
+        if(container!=null)render();
+    }
     private void stopPlayback(){playing=false;}
     boolean isSeekGesture(MotionEvent e){
         if(seek==null||!seek.isShown())return false;
@@ -221,6 +225,11 @@ final class GraphWorkbench {
         String state=loading?"LOADING CSV":playback==null?(liveRunning?"LIVE · "+host.chartInterval()+" ms target":"LIVE PAUSED"):
             ((playing?"PLAYBACK ":"PLAYBACK PAUSED ")+playbackName);
         String detail=state+"\n"+rows.size()+" visible / "+s.rows.size()+" source samples"+(playback!=null?" · "+time(cursor-playback.first())+" / "+time(playback.last()-playback.first()):"");
+        if((selected.contains(Channel.CURRENT)||selected.contains(Channel.POWER))&&!rows.isEmpty()){
+            BatteryTelemetry.Mode mode=rows.get(rows.size()-1).currentMode;
+            boolean mixed=false;for(Sample sample:rows)if(sample.currentMode!=mode){mixed=true;break;}
+            detail+="\nCurrent: "+(mixed?"mixed recorded interpretations":mode==null?"legacy / unknown scaling":mode.label);
+        }
         if(sourceInfo!=null)sourceInfo.setText(detail);
         String action=playback==null?(liveRunning?"Pause capture":"Resume capture"):(playing?"Pause playback":"Play");
         if(pauseButton!=null)pauseButton.setText(action);
