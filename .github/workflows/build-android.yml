@@ -34,16 +34,74 @@ jobs:
           java -cp math-tests com.jedfieldsystems.androidstudio.MathTests
       - name: Compile and package debug APK
         run: gradle --no-daemon :app:assembleDebug :app:lintDebug
-      - name: Record package checksum
+      - name: Sign APK with persistent JFS certificate and verify
+        id: sign
+        shell: bash
+        env:
+          JFS_SIGNING_KEYSTORE_BASE64: ${{ secrets.JFS_SIGNING_KEYSTORE_BASE64 }}
+          JFS_SIGNING_PASSWORD: ${{ secrets.JFS_SIGNING_PASSWORD }}
+          JFS_EXPECTED_CERT_SHA256: ${{ vars.JFS_SIGNING_CERT_SHA256 }}
         run: |
+          set -euo pipefail
+          if [[ -z "${JFS_SIGNING_KEYSTORE_BASE64:-}" || -z "${JFS_SIGNING_PASSWORD:-}" ]]; then
+            echo "::error::Missing JFS signing secrets. Refusing to distribute a runner-signed APK."
+            exit 1
+          fi
+          umask 077
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/jfs-signing.XXXXXXXX")"
+          trap 'rm -rf -- "$signing_dir"' EXIT
+          ks="$signing_dir/jfs-android-signing.p12"
+          cert="$signing_dir/cert.der"
+          printf '%s' "$JFS_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$ks"
+          unset JFS_SIGNING_KEYSTORE_BASE64
+          test -s "$ks"
+          keytool -exportcert -keystore "$ks" -storetype PKCS12 -alias jfs-android -storepass:env JFS_SIGNING_PASSWORD -file "$cert"
+          expected="$(sha256sum "$cert" | cut -d ' ' -f 1)"
+          if [[ -n "${JFS_EXPECTED_CERT_SHA256:-}" ]]; then
+            pinned="$(printf '%s' "$JFS_EXPECTED_CERT_SHA256" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+            if [[ ! "$pinned" =~ ^[a-f0-9]{64}$ || "$pinned" != "$expected" ]]; then
+              echo "::error::Configured signing key differs from the pinned public certificate fingerprint."
+              exit 1
+            fi
+          fi
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk_root"
+          tools="$sdk_root/build-tools/34.0.0"
+          test -x "$tools/apksigner"
+          test -x "$tools/zipalign"
+          version="$(sed -nE "s/^[[:space:]]*versionName[[:space:]]+'([0-9]+\.[0-9]+\.[0-9]+)'[[:space:]]*$/\1/p" app/build.gradle)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected exactly one numeric versionName in app/build.gradle."
+            exit 1
+          fi
           mkdir -p deliverable
-          cp app/build/outputs/apk/debug/app-debug.apk deliverable/JFS_Android_Diagnostics_v0.1.1-debug.apk
-          cd deliverable
-          sha256sum *.apk > SHA256.txt
+          input="app/build/outputs/apk/debug/app-debug.apk"
+          output="deliverable/JFS_Android_Diagnostics_v${version}-signed-debug.apk"
+          test -s "$input"
+          # AGP has already zip-aligned the debug artifact. apksigner replaces its
+          # ephemeral runner signature without changing the app package or version.
+          "$tools/zipalign" -c 4 "$input"
+          "$tools/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias jfs-android \
+            --ks-pass env:JFS_SIGNING_PASSWORD --key-pass env:JFS_SIGNING_PASSWORD \
+            --v4-signing-enabled false --out "$output" "$input"
+          unset JFS_SIGNING_PASSWORD
+          "$tools/zipalign" -c 4 "$output"
+          "$tools/apksigner" verify --verbose --print-certs "$output" > deliverable/SIGNER.txt
+          actual="$(awk -F': ' '$1=="Signer #1 certificate SHA-256 digest"{print tolower($2)}' deliverable/SIGNER.txt)"
+          signer_count="$(grep -cE '^Signer #[0-9]+ certificate SHA-256 digest:' deliverable/SIGNER.txt || true)"
+          if [[ "$signer_count" != "1" || "$actual" != "$expected" ]]; then
+            echo "::error::APK certificate does not match the expected sole JFS signer."
+            exit 1
+          fi
+          printf '%s\n' "$actual" > deliverable/SIGNER_SHA256.txt
+          echo "Verified public signing certificate SHA-256: $actual"
+          (cd deliverable && sha256sum *.apk > SHA256.txt)
+          echo "artifact_name=JFS_Android_Diagnostics_v${version}_Signed_APK" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
-          name: JFS_Android_Diagnostics_v0.1.1_APK
+          name: ${{ steps.sign.outputs.artifact_name }}
           path: deliverable/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v6
         if: always()
         with:

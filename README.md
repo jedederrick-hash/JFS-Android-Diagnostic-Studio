@@ -10,16 +10,25 @@ This is the Android source project derived from the S10e and S25 Ultra ADB exper
 1. Extract this ZIP into a new folder on the home desktop. Open the extracted JFS_Android_Diagnostic_Studio directory.
 2. Create a new private GitHub repository for this project, separate from the existing JFS Diagnostic Studio Mobile repository. Copy/commit all project contents to the repository root, including the hidden .github directory, not an enclosing release ZIP. The root must contain settings.gradle, build.gradle, app/, tools/ and .github/workflows/build-android.yml.
 3. In GitHub Actions, select **Build JFS Android Diagnostics APK**, then **Run workflow**. A push changing the app/build files also triggers it.
-4. Wait for all steps to pass: calculation tests, Gradle compilation, Android lint, APK packaging and SHA-256 checksum.
-5. In the completed run's Artifacts section, download **JFS_Android_Diagnostics_v0.1.1_APK** and extract its ZIP. It contains JFS_Android_Diagnostics_v0.1.1-debug.apk and SHA256.txt.
-6. Compare the SHA-256 with PowerShell: Get-FileHash -Algorithm SHA256 .\JFS_Android_Diagnostics_v0.1.1-debug.apk
-7. Test first on the S25 Ultra or a separate spare device. If it is authorized for ADB, use adb devices and then adb -s YOUR_DEVICE_SERIAL install .\JFS_Android_Diagnostics_v0.1.1-debug.apk (replace YOUR_DEVICE_SERIAL with the selected device's actual serial). Do not use -r initially. Check the device model/serial before installing. The debugging APK is not release-signed; a later separately signed build may require uninstalling it, which removes that app's private session history. Export sessions first.
+4. Wait for all steps to pass: calculation tests, Gradle compilation, Android lint, persistent APK signing, certificate verification and SHA-256 checksum.
+5. In the completed run's Artifacts section, download **JFS_Android_Diagnostics_v0.1.1_Signed_APK** and extract its ZIP. It contains the signed-debug APK, SHA256.txt, SIGNER.txt, and SIGNER_SHA256.txt.
+6. Compare the SHA-256 with PowerShell: Get-FileHash -Algorithm SHA256 .\JFS_Android_Diagnostics_v0.1.1-signed-debug.apk
+7. Test first on the S25 Ultra or a separate spare device. If it is authorized for ADB, use adb devices and then adb -s YOUR_DEVICE_SERIAL install .\JFS_Android_Diagnostics_v0.1.1-signed-debug.apk (replace YOUR_DEVICE_SERIAL with the selected device's actual serial). Do not use -r initially. Check the device model/serial before installing. The permanent JFS-signed APK remains a debug build. The initial transition from the old runner-signed APK requires a one-time uninstall (export its app-private CSV sessions first); subsequent builds signed with the same JFS key use adb install -r for normal updates.
 8. Launch **JFS Android Diagnostics** on the phone.
+
+### Persistent signing (GitHub Actions)
+Repository Actions secrets must contain:
+- JFS_SIGNING_KEYSTORE_BASE64: Base64 of the encrypted PKCS12 file generated locally using Java keytool.
+- JFS_SIGNING_PASSWORD: The private PKCS12 password (the same password protects the key); alias is jfs-android.
+
+Never put password text, base64 key material or keystore files in Git. The workflow signs only after Gradle compile/lint, uses a temporary restricted runner directory with cleanup on exit, and passes the password via an environment reference to keytool/apksigner rather than a literal command-line password. It rejects missing secrets, validates the APK and checks that the sole APK signer equals the public certificate derived from the configured keystore. No ephemeral debug-signed APK is distributed by the workflow. Artifact names automatically follow the numeric versionName.
+
+Optional but recommended: add an Actions repository variable named JFS_SIGNING_CERT_SHA256 containing the public SHA-256 certificate fingerprint (hexadecimal, with or without colons). Obtain it independently with keytool -list -v on the secure local keystore, compare it with SIGNER_SHA256.txt from the first signed build, and use that pinned value for future builds. Do not replace the signing key once the permanent signed app is installed. Keep encrypted offline backups of the keystore and keep the password in a password manager. These builds remain debuggable and intended for private development; do not publish them as production releases.
 
 ### Local build
 Use Android Studio or install JDK 17, Gradle 8.9, Android SDK platform 35 and Build Tools 34.0.0. Set ANDROID_HOME (or local.properties sdk.dir). From the project root run:
     gradle :app:assembleDebug :app:lintDebug
-APK location: app/build/outputs/apk/debug/app-debug.apk.
+APK location: app/build/outputs/apk/debug/app-debug.apk. This local default debug artifact uses a different signing key and must not be installed over the persistent JFS-signed version.
 No Gradle wrapper binary is included; GitHub Actions installs the pinned Gradle version.
 Configuration: Android Gradle plugin 8.7.3, Java 17, target/compile API 35, min API 26 (Android 8+).
 Both Samsung test phones meet the minimum OS requirement. Actual compatibility must be verified on hardware.
@@ -28,7 +37,7 @@ Both Samsung test phones meet the minimum OS requirement. Actual compatibility m
 - Swipe left/right on normal app content to move to the next/previous category. The category indicator scrolls into view automatically. Vertical scrolling, pinch/multiple fingers, and the touch-test grid retain their original behavior. No wrap at the first/last category.
 - Instrument readout target 100 ms, chart target 250 ms, system snapshot target 500 ms. Recorder remains approximately 1 Hz. Actual sensor reporting and system polling intervals can vary; this does not change the battery fuel gauge's native update rate.
 - Migrated GitHub Actions away from the deprecated Node 20 runtime versions. Retained Android SDK 35, Java 17, and Gradle 8.9.
-- Debug signing is still runner-local; export CSV sessions before replacing an incompatible debug-signed APK. A persistent signing configuration is planned separately.
+- The CI build now re-signs its aligned debug APK with the persistent JFS certificate and publishes only the verified signed artifact. Export CSV sessions before the one-time transition.
 
 ## Workspaces
 - **Overview:** battery percent/status/voltage/current/charge counter/temperature, Android thermal status, available RAM and app-data filesystem storage. Per-core current clocks and interval CPU usage are best-effort; Android production apps often cannot read the required sysfs and procfs nodes. N/A is intentional.
