@@ -13,3 +13,9 @@
 - CI signing is isolated to a single post-compile step, reads encrypted GitHub Actions secrets, verifies the sole public signer certificate against the local runner keystore, optionally checks a pinned fingerprint, and deletes the temporary signing directory.
 - Signing configuration is tested using synthetic non-production PKCS12 material and a mock apksigner/zipalign; this tests shell control flow and fingerprint checks, not actual Android APK cryptographic signing. Actual GitHub build and certificate validation remain pending.
 - Application source and version code/name are unchanged from confirmed-installed v0.1.1. The first JFS-signed build is a separate signed artifact for the same version; subsequent same-key APK versions can be updated in place.
+
+## v0.2.0 patch validation
+- Reconstructed signed v0.1.1 from the original project, SDK setup and theme hotfixes, v0.1.1 feature patch and persistent-signing patch. Previous signing build succeeded on GitHub and the S10e installed the verified signed APK, as reported by Jed.
+- Java 17 syntax parsed for changed application source and tests. Host compilation and execution of pure-Java tests passed, including prior calculations/swipe behavior, eight-page boundary gestures, signed battery power, unit conversions, unavailable handling, check classification and storage advisory boundaries.
+- The signing workflow, manifest permissions and package name are byte-for-byte unchanged; versionCode increases to 3. The recorder's CSV header, measurement fields and session directory are unchanged.
+- Patch verified against a clean checkout of the reconstructed baseline. The live private repository is not directly accessible here. No Android SDK or device is available locally; actual Android compilation, lint, visual layout, sensor rate, TXT export and in-place installation need the CI/device acceptance checks above. Timing is a target; host-side pure tests do not measure real sensor timing.

@@ -1,20 +1,17 @@
-# JFS Android Diagnostic Studio v0.1.1
+# JFS Android Diagnostic Studio v0.2.0
 **JED Field Systems | Native Android instrument and diagnostic toolkit**
 
 This is the Android source project derived from the S10e and S25 Ultra ADB experiments conducted December 19, 2026. It is a separate app from JFS Diagnostic Studio Mobile, with package name com.jedfieldsystems.androidstudio. Java/framework UI; no third-party runtime libraries, internet permission, root access or server dependency.
 
 ## Build and install
-**This archive contains source, not an APK.** The Android SDK is not installed in the authoring environment. Java syntax was parsed and the pure-Java math tests executed, but Android linking, lint, installation and device testing remain pending.
+The existing project repository is the source of truth. This update changes application source, tests, and documentation; the GitHub Actions signing configuration and application ID are unchanged.
 
 ### GitHub Actions (recommended)
-1. Extract this ZIP into a new folder on the home desktop. Open the extracted JFS_Android_Diagnostic_Studio directory.
-2. Create a new private GitHub repository for this project, separate from the existing JFS Diagnostic Studio Mobile repository. Copy/commit all project contents to the repository root, including the hidden .github directory, not an enclosing release ZIP. The root must contain settings.gradle, build.gradle, app/, tools/ and .github/workflows/build-android.yml.
-3. In GitHub Actions, select **Build JFS Android Diagnostics APK**, then **Run workflow**. A push changing the app/build files also triggers it.
-4. Wait for all steps to pass: calculation tests, Gradle compilation, Android lint, persistent APK signing, certificate verification and SHA-256 checksum.
-5. In the completed run's Artifacts section, download **JFS_Android_Diagnostics_v0.1.1_Signed_APK** and extract its ZIP. It contains the signed-debug APK, SHA256.txt, SIGNER.txt, and SIGNER_SHA256.txt.
-6. Compare the SHA-256 with PowerShell: Get-FileHash -Algorithm SHA256 .\JFS_Android_Diagnostics_v0.1.1-signed-debug.apk
-7. Test first on the S25 Ultra or a separate spare device. If it is authorized for ADB, use adb devices and then adb -s YOUR_DEVICE_SERIAL install .\JFS_Android_Diagnostics_v0.1.1-signed-debug.apk (replace YOUR_DEVICE_SERIAL with the selected device's actual serial). Do not use -r initially. Check the device model/serial before installing. The permanent JFS-signed APK remains a debug build. The initial transition from the old runner-signed APK requires a one-time uninstall (export its app-private CSV sessions first); subsequent builds signed with the same JFS key use adb install -r for normal updates.
-8. Launch **JFS Android Diagnostics** on the phone.
+1. Apply the v0.2.0 Git patch to the signed v0.1.1 baseline in the existing repository. Use `git apply --check` before applying; review `git status` and `git diff`, then commit and push. Do not replace the project or create a new repository.
+2. The push changing app/build files triggers **Build JFS Android Diagnostics APK**. Wait for calculation tests, Gradle compilation, lint, APK signing, certificate verification and SHA-256 checksum.
+3. Download **JFS_Android_Diagnostics_v0.2.0_Signed_APK** from the completed run's Artifacts section, extract the ZIP, and compare the SHA-256 of the APK with SHA256.txt. The public signer fingerprint in SIGNER_SHA256.txt must equal the verified previous JFS signer.
+4. On a trusted PC with ADB, use `adb devices` and `adb -s SERIAL shell getprop ro.product.model` with the actual target serial to check the device model. Test on a spare/test device first. If the previous build already has the same JFS signer, install the extracted APK in place: `adb -s SERIAL install -r .\JFS_Android_Diagnostics_v0.2.0-signed-debug.apk`. The package is unchanged and versionCode increases to 3. Do not uninstall the existing app to work around a signature mismatch; investigate the signing certificate first and export important records.
+5. Launch **JFS Android Diagnostics** and confirm v0.2.0. Install/update changes system and app data; do not use an evidence device before preservation needs are resolved.
 
 ### Persistent signing (GitHub Actions)
 Repository Actions secrets must contain:
@@ -33,6 +30,14 @@ No Gradle wrapper binary is included; GitHub Actions installs the pinned Gradle 
 Configuration: Android Gradle plugin 8.7.3, Java 17, target/compile API 35, min API 26 (Android 8+).
 Both Samsung test phones meet the minimum OS requirement. Actual compatibility must be verified on hardware.
 
+## Changes in v0.2.0
+- Expanded Overview with battery charge, available RAM/storage progress bars, time since boot (including sleep), local snapshot timestamp, Android power-saver state and estimated signed net battery power (voltage × current, not charger-input wattage).
+- System Health workspace: four explicit PASS / ATTENTION / UNAVAILABLE checks for Android-reported battery health, thermal mitigation, low-memory status and app-data filesystem space. The latter uses a JFS advisory threshold of less than 1 GiB OR less than 5% available. Battery status is not battery capacity/ASOC. A missing or unsupported value is not a fault.
+- The live Overview shows current check counts. Health scans create static snapshots with UTC time, device model, Android version, supporting values and sensor-registration/event observations (not scored). Export the selected snapshot as a TXT through Android's document picker. Reports are not automatically stored, uploaded, or overwritten with live readings.
+- Settings are saved locally: Performance (default), Balanced, or Battery saver profile; Metric/US temperature, pressure, relative altitude; accelerometer axes in m/s² or g. Display values and chart labels use the selected units; CSV schema and underlying measurements stay unchanged. Health report retains the units in use at scan time.
+- Performance targets 50 ms sensor UI, 250 ms chart, and 500 ms system polling; Balanced targets 200/500/1,000 ms; Battery saver targets 500/1,000/2,000 ms. Each profile requests a different Android sensor sampling delay. Polling targets do not guarantee hardware or UI throughput. The independent recorder targets 1 s, with system polling target capped at 1 s while recording.
+- Eight swipe-linked categories; preserved original workspace order and appended Health and Settings. No changes to permissions, application ID, signing workflow or storage location of saved CSV sessions.
+
 ## Changes in v0.1.1
 - Swipe left/right on normal app content to move to the next/previous category. The category indicator scrolls into view automatically. Vertical scrolling, pinch/multiple fingers, and the touch-test grid retain their original behavior. No wrap at the first/last category.
 - Instrument readout target 100 ms, chart target 250 ms, system snapshot target 500 ms. Recorder remains approximately 1 Hz. Actual sensor reporting and system polling intervals can vary; this does not change the battery fuel gauge's native update rate.
@@ -40,11 +45,13 @@ Both Samsung test phones meet the minimum OS requirement. Actual compatibility m
 - The CI build now re-signs its aligned debug APK with the persistent JFS certificate and publishes only the verified signed artifact. Export CSV sessions before the one-time transition.
 
 ## Workspaces
-- **Overview:** battery percent/status/voltage/current/charge counter/temperature, Android thermal status, available RAM and app-data filesystem storage. Per-core current clocks and interval CPU usage are best-effort; Android production apps often cannot read the required sysfs and procfs nodes. N/A is intentional.
-- **Instruments:** live Android standard sensor events; acceleration, gyroscope, magnetic heading and field, light, proximity, pressure, inclination/bubble, total and linear G-force, relative altitude zeroed by the user. Select a metric for a scrolling last-90-sample graph (approx. 4 Hz). Instrument readouts target 10 Hz; system snapshots target 2 Hz. Acquisition rates depend on device and sensor type. Accelerometer/gyroscope/magnetic readings show event age. On-change sensors may retain valid unchanged values with older timestamps; no events means unavailable. The app sees the values Android exposes, not the full vendor sensor dump.
+- **Overview:** live health summary; battery percent/status/voltage/current/power/charge counter/temperature, Android thermal status, uptime and metered available RAM/storage. Per-core current clocks and interval CPU usage are best-effort; Android production apps often cannot read the required sysfs and procfs nodes. N/A is intentional.
+- **Instruments:** live Android standard sensor events; acceleration, gyroscope, magnetic heading and field, light, proximity, pressure, inclination/bubble, total and linear G-force, relative altitude zeroed by the user. Select a metric for a scrolling last-90-sample graph. Readout, chart and system intervals follow the selected profile (Performance defaults to 20 Hz / 4 Hz / 2 Hz targets). Acquisition rates depend on device and sensor type. Accelerometer/gyroscope/magnetic readings show event age. On-change sensors may retain valid unchanged values with older timestamps; no events means unavailable. The app sees the values Android exposes, not the full vendor sensor dump.
 - **Hardware:** model, firmware, board/SoC, Android and security-patch versions, display mode, renderer/vendor/context via a tiny offscreen EGL context, selected Android feature flags, complete reported sensor inventory, attached USB devices/interfaces/endpoints. USB enumeration is read-only and does not claim interfaces or open the VCI.
 - **Test lab:** touch grid, solid display-color tests, 350-ms low-level audible test tone via current media output, 150-ms vibration. Explicit user taps trigger tests; visual/audio pass/fail is up to the user. Not a repair procedure or a certified measurement tool.
 - **Recorder:** ~1-Hz foreground logger (actual interval can be longer), max 3,600 rows per session. Time in UTC plus elapsed monotonic milliseconds; absent measurements use empty cells. Stop, backgrounding, or the sample limit saves CSV into app-private history. Select a session and export to your chosen document location. No background recording, no automatic upload.
+- **Health:** on-demand system status report with explicit scope, timestamp, four check results and unscored sensor observations; export TXT on request.
+- **Settings:** locally persisted refresh profile and display units (CSV remains canonical).
 - **ADB:** user-selected static diagnostic TXT preview, capped at 128 KiB. Run the supplied PowerShell helper for supported deeper readings; script writes only a report to the PC and prints its SHA-256. Copy that report to a test phone only if desired, then import it. Imported report content is not presented as live or parsed into sensor fields.
 
 ## Optional ADB capture (Windows PowerShell 5.1)
@@ -63,8 +70,8 @@ Collection includes battery, thermal/HAL/counter data, clocks, firmware, USB dri
 - The display test covers the app/dialog content area, not necessarily every pixel behind system navigation or cutouts. The audio follows the current media route.
 - Failures should be reported with model, Android release, page, steps and any crash text. This is a debug engineering prototype, not a verified release.
 
-## Acceptance checklist for v0.1.1
-1. Actions workflow succeeds (math tests, assembleDebug, lintDebug); checksum matches.
+## Acceptance checklist for v0.2.0
+1. Actions workflow succeeds (math tests, assembleDebug, lintDebug, persistent signing); APK checksum and public signer fingerprint match. For an in-place update, first make a disposable saved CSV on the previously signed v0.1.1, then verify it survives install -r. Confirm versionName 0.2.0 and versionCode 3.
 2. Install on S25 Ultra or another authorized test phone. Verify horizontal swipe navigation from scrolled content, no accidental page switch while vertical scrolling or touching the test grid, and selected category visibility. Confirm launcher opens; no internet, root, location, microphone or file-wide permission prompt. Check content fits in portrait/landscape and navigation bars/cutout.
 3. Overview: battery, memory, storage and thermal status populate; inaccessible CPU values show N/A. Validate against ADB without expecting exact simultaneous measurements.
 4. Instruments: move/lay phone flat; inclination approximates 0 / 90 / 180 degrees for stationary positions. Cover light sensor, change pressure if practical, inspect sensor age and plot. Confirm unavailable sensors are N/A, no made-up values. Test relative altitude zero.
@@ -72,4 +79,6 @@ Collection includes battery, thermal/HAL/counter data, clocks, firmware, USB dri
 6. Touch grid and color tests function, tap color screen to dismiss. Use safe media volume and test vibration.
 7. Start recording, wait ~5 s, stop, select and export CSV. Verify header + sample rows, UTC and ages, blanks for unsupported fields. Background app during another recording and verify session is saved. Restart app and select prior saved session.
 8. Import a PC diagnostic TXT, verify it is clearly static and can be cleared; no auto-upload or executable commands.
-9. Check S10e compatibility only when authorized to alter that phone; compare any platform-restricted values without attempting bypasses.
+9. Health: run a scan, compare the four statuses and displayed values with Android/ADB observations. Do not fill storage or induce thermal throttling to trigger a warning. Missing optional sensor events must not be scored as faults. Confirm the captured report text remains frozen until a new scan; export TXT and compare to displayed report.
+10. Settings: select US units and acceleration g; verify °F, inHg, ft, g on readouts and corresponding trend labels. Change pressure zero and verify graph resets. Select each refresh profile; verify live instruments respond, no long UI stalls, and recorder remains approximately 1 Hz with unchanged CSV header/units. Restart app to confirm settings persist. Switch back to Metric/Performance as desired.
+11. Check S10e compatibility only when authorized to alter that phone; compare any platform-restricted values without attempting bypasses.

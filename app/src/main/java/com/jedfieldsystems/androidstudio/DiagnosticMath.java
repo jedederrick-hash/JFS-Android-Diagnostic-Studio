@@ -21,5 +21,22 @@ final class DiagnosticMath {
         int next=current+(dx<0?1:-1);
         return next>=0&&next<count?next:-1;
     }
+    enum Check { PASS, ATTENTION, UNAVAILABLE }
+    static Check reportedCheck(boolean known,boolean issue){
+        return !known?Check.UNAVAILABLE:issue?Check.ATTENTION:Check.PASS;
+    }
+    static double availablePercent(double free,double total){
+        return Double.isFinite(free)&&Double.isFinite(total)&&total>0&&free>=0&&free<=total?100.0*free/total:Double.NaN;
+    }
+    static Check storageCheck(double free,double total){
+        double pct=availablePercent(free,total);
+        return reportedCheck(Double.isFinite(pct),free<1073741824.0||pct<5.0);
+    }
+    static double batteryWatts(double voltage,double milliamps){
+        return Double.isFinite(voltage)&&voltage>0&&Double.isFinite(milliamps)?voltage*milliamps/1000.0:Double.NaN;
+    }
+    static double fahrenheit(double c){return c*9.0/5.0+32.0;}
+    static double inchesHg(double hpa){return hpa/33.8638866667;}
+    static double feet(double meters){return meters/0.3048;}
     private DiagnosticMath(){}
 }
