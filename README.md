@@ -1,17 +1,17 @@
-# JFS Android Diagnostic Studio v0.2.0
+# JFS Android Diagnostic Studio v0.3.0
 **JED Field Systems | Native Android instrument and diagnostic toolkit**
 
 This is the Android source project derived from the S10e and S25 Ultra ADB experiments conducted December 19, 2026. It is a separate app from JFS Diagnostic Studio Mobile, with package name com.jedfieldsystems.androidstudio. Java/framework UI; no third-party runtime libraries, internet permission, root access or server dependency.
 
 ## Build and install
-The existing project repository is the source of truth. This update changes application source, tests, and documentation; the GitHub Actions signing configuration and application ID are unchanged.
+The existing project repository is the source of truth. This update changes application source, tests, and documentation; the GitHub Actions signing step and application ID are unchanged. CI now also executes the graph/CSV tests.
 
 ### GitHub Actions (recommended)
-1. Apply the v0.2.0 Git patch to the signed v0.1.1 baseline in the existing repository. Use `git apply --check` before applying; review `git status` and `git diff`, then commit and push. Do not replace the project or create a new repository.
+1. Apply the v0.3.0 Git patch to the signed v0.2.0 baseline in the existing repository. Use `git apply --check` before applying; review `git status` and `git diff`, then commit and push. Do not replace the project or create a new repository.
 2. The push changing app/build files triggers **Build JFS Android Diagnostics APK**. Wait for calculation tests, Gradle compilation, lint, APK signing, certificate verification and SHA-256 checksum.
-3. Download **JFS_Android_Diagnostics_v0.2.0_Signed_APK** from the completed run's Artifacts section, extract the ZIP, and compare the SHA-256 of the APK with SHA256.txt. The public signer fingerprint in SIGNER_SHA256.txt must equal the verified previous JFS signer.
-4. On a trusted PC with ADB, use `adb devices` and `adb -s SERIAL shell getprop ro.product.model` with the actual target serial to check the device model. Test on a spare/test device first. If the previous build already has the same JFS signer, install the extracted APK in place: `adb -s SERIAL install -r .\JFS_Android_Diagnostics_v0.2.0-signed-debug.apk`. The package is unchanged and versionCode increases to 3. Do not uninstall the existing app to work around a signature mismatch; investigate the signing certificate first and export important records.
-5. Launch **JFS Android Diagnostics** and confirm v0.2.0. Install/update changes system and app data; do not use an evidence device before preservation needs are resolved.
+3. Download **JFS_Android_Diagnostics_v0.3.0_Signed_APK** from the completed run's Artifacts section, extract the ZIP, and compare the SHA-256 of the APK with SHA256.txt. The public signer fingerprint in SIGNER_SHA256.txt must equal the verified previous JFS signer.
+4. On a trusted PC with ADB, use `adb devices` and `adb -s SERIAL shell getprop ro.product.model` with the actual target serial to check the device model. Test on a spare/test device first. If the previous build already has the same JFS signer, install the extracted APK in place: `adb -s SERIAL install -r .\JFS_Android_Diagnostics_v0.3.0-signed-debug.apk`. The package is unchanged and versionCode increases to 4. Do not uninstall the existing app to work around a signature mismatch; investigate the signing certificate first and export important records.
+5. Launch **JFS Android Diagnostics** and confirm v0.3.0. Install/update changes system and app data; do not use an evidence device before preservation needs are resolved.
 
 ### Persistent signing (GitHub Actions)
 Repository Actions secrets must contain:
@@ -29,6 +29,16 @@ APK location: app/build/outputs/apk/debug/app-debug.apk. This local default debu
 No Gradle wrapper binary is included; GitHub Actions installs the pinned Gradle version.
 Configuration: Android Gradle plugin 8.7.3, Java 17, target/compile API 35, min API 26 (Android 8+).
 Both Samsung test phones meet the minimum OS requirement. Actual compatibility must be verified on hardware.
+
+## Changes in v0.3.0 — Live data workbench
+- New ninth category **Graphs**, also accessible from Overview and Instruments. Existing quick single-sensor trend, native gauges, health scan, Hardware, Test lab and recorder remain available.
+- Select 1–4 of 24 canonical channels, with Electrical (voltage/current/estimated net battery power) and Motion (X/Y/Z accelerometer) presets. Color-coded traces share the original elapsed-time axis but use independently auto-scaled numeric axes. Digital gauge tiles show the latest sample and finite-sample min/max/arithmetic average for the visible window (not time-weighted or circular-angle means). Missing newest data stays N/A, not the previous value.
+- Choose 10/30/60/120-second windows. Full graph expands the plot to the available screen with pause/resume and visible CSV export. The live buffer retains at most the last 120 seconds and 600 samples, uses existing chart-profile targets (250/500/1,000 ms), and pauses on leaving the Graphs workspace, app backgrounding or document selection. Resume explicitly. Clear live only removes the bounded unsaved buffer after confirmation. Live samples are in-memory and not retained after the process is closed; use Export all CSV to keep them.
+- Independent **Playback** mode opens local recorder sessions or user-selected JFS graph CSV, shows a clearly labelled source, supports restart, play/pause, 0.5×/1×/2×/4× speed and cursor scrubbing. It follows actual recorded elapsed intervals, not an assumed uniform sample rate. Graph traces never join missing values, explicit pause segments or intervals exceeding 3 seconds. An export-and-reimport preserves elapsed time and explicit segments. Recorder never records playback; it always samples the real phone.
+- JFS graph CSV export supports either the current visible time window or the entire retained live buffer / loaded playback session, for the selected channels only. CSV fields: timestamp_utc, elapsed_ms, segment, system_age_ms and stable canonical channel keys. The exported values are in the units encoded by the header regardless of display preferences. Blank means unavailable. System-level measurements may repeat until the next system snapshot; system_age_ms is the age of that collection, not the native battery fuel-gauge update age. The graph samples last reported sensor values, not a continuous raw sensor-event log. Native recorder keeps its original sensor-age columns.
+- Supported playback inputs: this app's unquoted numeric recorder CSV (including v0.1.x and v0.2.0) and graph CSV. Import validates timestamps, monotonic elapsed time and column counts; limits are 2 MiB, 3,600 rows, 7 days elapsed, 100 columns. Blank measurements stay unavailable; old recorder files can derive estimated power from voltage/current and magnetic magnitude from the three axes. A missing source column is not populated with live data. Arbitrary third-party CSV and health-scan CSV are not playback schemas.
+- **Health** exports either its original human-readable TXT or a structured CSV of the same captured scan (canonical units, check results and unscored sensor observations). No new permissions. The user explicitly chooses the output file through Android's document picker.
+- Permanent signing, package identity, minimum Android version and existing recorder CSV schema/session location are unchanged. Build workflow only adds graph/CSV host tests. Version code 4.
 
 ## Changes in v0.2.0
 - Expanded Overview with battery charge, available RAM/storage progress bars, time since boot (including sleep), local snapshot timestamp, Android power-saver state and estimated signed net battery power (voltage × current, not charger-input wattage).
@@ -50,8 +60,9 @@ Both Samsung test phones meet the minimum OS requirement. Actual compatibility m
 - **Hardware:** model, firmware, board/SoC, Android and security-patch versions, display mode, renderer/vendor/context via a tiny offscreen EGL context, selected Android feature flags, complete reported sensor inventory, attached USB devices/interfaces/endpoints. USB enumeration is read-only and does not claim interfaces or open the VCI.
 - **Test lab:** touch grid, solid display-color tests, 350-ms low-level audible test tone via current media output, 150-ms vibration. Explicit user taps trigger tests; visual/audio pass/fail is up to the user. Not a repair procedure or a certified measurement tool.
 - **Recorder:** ~1-Hz foreground logger (actual interval can be longer), max 3,600 rows per session. Time in UTC plus elapsed monotonic milliseconds; absent measurements use empty cells. Stop, backgrounding, or the sample limit saves CSV into app-private history. Select a session and export to your chosen document location. No background recording, no automatic upload.
-- **Health:** on-demand system status report with explicit scope, timestamp, four check results and unscored sensor observations; export TXT on request.
+- **Health:** on-demand system status report with explicit scope, timestamp, four check results and unscored sensor observations; export TXT or CSV on request.
 - **Settings:** locally persisted refresh profile and display units (CSV remains canonical).
+- **Graphs:** multi-channel live workbench, elapsed-time windows, statistics, expanded view, recorded-session playback and selected-channel CSV export.
 - **ADB:** user-selected static diagnostic TXT preview, capped at 128 KiB. Run the supplied PowerShell helper for supported deeper readings; script writes only a report to the PC and prints its SHA-256. Copy that report to a test phone only if desired, then import it. Imported report content is not presented as live or parsed into sensor fields.
 
 ## Optional ADB capture (Windows PowerShell 5.1)
@@ -70,8 +81,8 @@ Collection includes battery, thermal/HAL/counter data, clocks, firmware, USB dri
 - The display test covers the app/dialog content area, not necessarily every pixel behind system navigation or cutouts. The audio follows the current media route.
 - Failures should be reported with model, Android release, page, steps and any crash text. This is a debug engineering prototype, not a verified release.
 
-## Acceptance checklist for v0.2.0
-1. Actions workflow succeeds (math tests, assembleDebug, lintDebug, persistent signing); APK checksum and public signer fingerprint match. For an in-place update, first make a disposable saved CSV on the previously signed v0.1.1, then verify it survives install -r. Confirm versionName 0.2.0 and versionCode 3.
+## Acceptance checklist for v0.3.0
+1. Actions workflow succeeds (math tests, assembleDebug, lintDebug, persistent signing); APK checksum and public signer fingerprint match. For an in-place update, first make a disposable saved CSV on the previously signed v0.2.0, then verify it survives install -r. Confirm versionName 0.3.0 and versionCode 4.
 2. Install on S25 Ultra or another authorized test phone. Verify horizontal swipe navigation from scrolled content, no accidental page switch while vertical scrolling or touching the test grid, and selected category visibility. Confirm launcher opens; no internet, root, location, microphone or file-wide permission prompt. Check content fits in portrait/landscape and navigation bars/cutout.
 3. Overview: battery, memory, storage and thermal status populate; inaccessible CPU values show N/A. Validate against ADB without expecting exact simultaneous measurements.
 4. Instruments: move/lay phone flat; inclination approximates 0 / 90 / 180 degrees for stationary positions. Cover light sensor, change pressure if practical, inspect sensor age and plot. Confirm unavailable sensors are N/A, no made-up values. Test relative altitude zero.
@@ -82,3 +93,12 @@ Collection includes battery, thermal/HAL/counter data, clocks, firmware, USB dri
 9. Health: run a scan, compare the four statuses and displayed values with Android/ADB observations. Do not fill storage or induce thermal throttling to trigger a warning. Missing optional sensor events must not be scored as faults. Confirm the captured report text remains frozen until a new scan; export TXT and compare to displayed report.
 10. Settings: select US units and acceleration g; verify °F, inHg, ft, g on readouts and corresponding trend labels. Change pressure zero and verify graph resets. Select each refresh profile; verify live instruments respond, no long UI stalls, and recorder remains approximately 1 Hz with unchanged CSV header/units. Restart app to confirm settings persist. Switch back to Metric/Performance as desired.
 11. Check S10e compatibility only when authorized to alter that phone; compare any platform-restricted values without attempting bypasses.
+
+
+### Workbench acceptance
+12. From Instruments open the multi-channel workbench (Graphs). Check Electrical and Motion presets; pick 1 and 4 custom channels; verify each legend/unit, own scale, newest value, min/max/average and N/A for inaccessible values. Test a stationary phone and move it, without intentionally stressing or heating the device.
+13. Change 10/30/60/120 s windows, pause, wait, verify graph and statistics freeze, resume and verify capture segment breaks. Confirm Clear live asks first; cancel leaves data intact. Expand full graph, switch portrait/landscape, pause and close. Check labels, plot and navigation buttons fit. SeekBar dragging must not switch categories.
+14. Export visible/all graph CSV while in US display units. Verify selected canonical headers, original UTC/elapsed times, numeric values, blank unsupported data, system ages and segment numbers. Reopen the exported CSV; verify source is PLAYBACK, source columns/units are correct, source time cursor can restart/scrub, pause freezes and speed changes track recorded time; no live values substitute for missing CSV columns. Compare to the original export.
+15. Record a short regular recorder session, stop, select it and play from Recorder or Graphs. Verify older saved sessions are still listed, source data matches CSV, and independently computed power is signed V×mA/1000. Export it again using original recorder export; compare schema with previous release.
+16. Check import of invalid/non-JFS CSV fails gracefully without replacing the current session. Cancel a document picker; no export should be reported. Close/reopen the app; ordinary saved sessions persist while the rolling workbench is intentionally transient.
+17. Run a health scan and export TXT and CSV. Verify same scan UTC, four checks, observation states and canonical measurement units. The health CSV is a report, not a playback file. Run a second scan and verify both formats update only on explicit scan refresh.
