@@ -21,6 +21,14 @@ public class MathTests {
         expect(DiagnosticMath.relativeAltitude(999,1000),8.44,0.1);
         unavailable(DiagnosticMath.relativeAltitude(1000,Double.NaN));
         unavailable(DiagnosticMath.relativeAltitude(0,1000));
-        System.out.println("PASS: inclination, CPU counter deltas, relative pressure altitude, unavailable values.");
+        expect(DiagnosticMath.swipeTarget(2,6,-100,5,64,1.5f),3,0);
+        expect(DiagnosticMath.swipeTarget(2,6,100,5,64,1.5f),1,0);
+        expect(DiagnosticMath.swipeTarget(0,6,100,0,64,1.5f),-1,0);
+        expect(DiagnosticMath.swipeTarget(5,6,-100,0,64,1.5f),-1,0);
+        expect(DiagnosticMath.swipeTarget(2,6,-30,0,64,1.5f),-1,0);
+        expect(DiagnosticMath.swipeTarget(2,6,-100,80,64,1.5f),-1,0);
+        expect(DiagnosticMath.swipeTarget(2,6,0,120,64,1.5f),-1,0);
+        expect(DiagnosticMath.swipeTarget(2,6,Float.NaN,0,64,1.5f),-1,0);
+        System.out.println("PASS: inclination, CPU counter deltas, relative altitude, unavailable values, swipe direction/threshold/boundaries.");
     }
 }

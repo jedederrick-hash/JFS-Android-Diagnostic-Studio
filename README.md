@@ -1,7 +1,7 @@
-# JFS Android Diagnostic Studio v0.1.0
+# JFS Android Diagnostic Studio v0.1.1
 **JED Field Systems | Native Android instrument and diagnostic toolkit**
 
-This is the initial Android source project derived from the S10e and S25 Ultra ADB experiments conducted December 19, 2026. It is a separate app from JFS Diagnostic Studio Mobile, with package name com.jedfieldsystems.androidstudio. Java/framework UI; no third-party runtime libraries, internet permission, root access or server dependency.
+This is the Android source project derived from the S10e and S25 Ultra ADB experiments conducted December 19, 2026. It is a separate app from JFS Diagnostic Studio Mobile, with package name com.jedfieldsystems.androidstudio. Java/framework UI; no third-party runtime libraries, internet permission, root access or server dependency.
 
 ## Build and install
 **This archive contains source, not an APK.** The Android SDK is not installed in the authoring environment. Java syntax was parsed and the pure-Java math tests executed, but Android linking, lint, installation and device testing remain pending.
@@ -11,9 +11,9 @@ This is the initial Android source project derived from the S10e and S25 Ultra A
 2. Create a new private GitHub repository for this project, separate from the existing JFS Diagnostic Studio Mobile repository. Copy/commit all project contents to the repository root, including the hidden .github directory, not an enclosing release ZIP. The root must contain settings.gradle, build.gradle, app/, tools/ and .github/workflows/build-android.yml.
 3. In GitHub Actions, select **Build JFS Android Diagnostics APK**, then **Run workflow**. A push changing the app/build files also triggers it.
 4. Wait for all steps to pass: calculation tests, Gradle compilation, Android lint, APK packaging and SHA-256 checksum.
-5. In the completed run's Artifacts section, download **JFS_Android_Diagnostics_v0.1.0_APK** and extract its ZIP. It contains JFS_Android_Diagnostics_v0.1.0-debug.apk and SHA256.txt.
-6. Compare the SHA-256 with PowerShell: Get-FileHash -Algorithm SHA256 .\JFS_Android_Diagnostics_v0.1.0-debug.apk
-7. Test first on the S25 Ultra or a separate spare device. If it is authorized for ADB, use adb devices and then adb -s YOUR_DEVICE_SERIAL install .\JFS_Android_Diagnostics_v0.1.0-debug.apk (replace YOUR_DEVICE_SERIAL with the selected device's actual serial). Do not use -r initially. Check the device model/serial before installing. The debugging APK is not release-signed; a later separately signed build may require uninstalling it, which removes that app's private session history. Export sessions first.
+5. In the completed run's Artifacts section, download **JFS_Android_Diagnostics_v0.1.1_APK** and extract its ZIP. It contains JFS_Android_Diagnostics_v0.1.1-debug.apk and SHA256.txt.
+6. Compare the SHA-256 with PowerShell: Get-FileHash -Algorithm SHA256 .\JFS_Android_Diagnostics_v0.1.1-debug.apk
+7. Test first on the S25 Ultra or a separate spare device. If it is authorized for ADB, use adb devices and then adb -s YOUR_DEVICE_SERIAL install .\JFS_Android_Diagnostics_v0.1.1-debug.apk (replace YOUR_DEVICE_SERIAL with the selected device's actual serial). Do not use -r initially. Check the device model/serial before installing. The debugging APK is not release-signed; a later separately signed build may require uninstalling it, which removes that app's private session history. Export sessions first.
 8. Launch **JFS Android Diagnostics** on the phone.
 
 ### Local build
@@ -24,9 +24,15 @@ No Gradle wrapper binary is included; GitHub Actions installs the pinned Gradle 
 Configuration: Android Gradle plugin 8.7.3, Java 17, target/compile API 35, min API 26 (Android 8+).
 Both Samsung test phones meet the minimum OS requirement. Actual compatibility must be verified on hardware.
 
+## Changes in v0.1.1
+- Swipe left/right on normal app content to move to the next/previous category. The category indicator scrolls into view automatically. Vertical scrolling, pinch/multiple fingers, and the touch-test grid retain their original behavior. No wrap at the first/last category.
+- Instrument readout target 100 ms, chart target 250 ms, system snapshot target 500 ms. Recorder remains approximately 1 Hz. Actual sensor reporting and system polling intervals can vary; this does not change the battery fuel gauge's native update rate.
+- Migrated GitHub Actions away from the deprecated Node 20 runtime versions. Retained Android SDK 35, Java 17, and Gradle 8.9.
+- Debug signing is still runner-local; export CSV sessions before replacing an incompatible debug-signed APK. A persistent signing configuration is planned separately.
+
 ## Workspaces
 - **Overview:** battery percent/status/voltage/current/charge counter/temperature, Android thermal status, available RAM and app-data filesystem storage. Per-core current clocks and interval CPU usage are best-effort; Android production apps often cannot read the required sysfs and procfs nodes. N/A is intentional.
-- **Instruments:** live Android standard sensor events; acceleration, gyroscope, magnetic heading and field, light, proximity, pressure, inclination/bubble, total and linear G-force, relative altitude zeroed by the user. Select a metric for a scrolling last-90-sample graph. Accelerometer/gyroscope/magnetic readings show event age. On-change sensors may retain valid unchanged values with older timestamps; no events means unavailable. The app sees the values Android exposes, not the full vendor sensor dump.
+- **Instruments:** live Android standard sensor events; acceleration, gyroscope, magnetic heading and field, light, proximity, pressure, inclination/bubble, total and linear G-force, relative altitude zeroed by the user. Select a metric for a scrolling last-90-sample graph (approx. 4 Hz). Instrument readouts target 10 Hz; system snapshots target 2 Hz. Acquisition rates depend on device and sensor type. Accelerometer/gyroscope/magnetic readings show event age. On-change sensors may retain valid unchanged values with older timestamps; no events means unavailable. The app sees the values Android exposes, not the full vendor sensor dump.
 - **Hardware:** model, firmware, board/SoC, Android and security-patch versions, display mode, renderer/vendor/context via a tiny offscreen EGL context, selected Android feature flags, complete reported sensor inventory, attached USB devices/interfaces/endpoints. USB enumeration is read-only and does not claim interfaces or open the VCI.
 - **Test lab:** touch grid, solid display-color tests, 350-ms low-level audible test tone via current media output, 150-ms vibration. Explicit user taps trigger tests; visual/audio pass/fail is up to the user. Not a repair procedure or a certified measurement tool.
 - **Recorder:** ~1-Hz foreground logger (actual interval can be longer), max 3,600 rows per session. Time in UTC plus elapsed monotonic milliseconds; absent measurements use empty cells. Stop, backgrounding, or the sample limit saves CSV into app-private history. Select a session and export to your chosen document location. No background recording, no automatic upload.
@@ -48,9 +54,9 @@ Collection includes battery, thermal/HAL/counter data, clocks, firmware, USB dri
 - The display test covers the app/dialog content area, not necessarily every pixel behind system navigation or cutouts. The audio follows the current media route.
 - Failures should be reported with model, Android release, page, steps and any crash text. This is a debug engineering prototype, not a verified release.
 
-## Acceptance checklist for v0.1.0
+## Acceptance checklist for v0.1.1
 1. Actions workflow succeeds (math tests, assembleDebug, lintDebug); checksum matches.
-2. Install on S25 Ultra. Confirm launcher opens; no internet, root, location, microphone or file-wide permission prompt. Check content fits in portrait/landscape and navigation bars/cutout.
+2. Install on S25 Ultra or another authorized test phone. Verify horizontal swipe navigation from scrolled content, no accidental page switch while vertical scrolling or touching the test grid, and selected category visibility. Confirm launcher opens; no internet, root, location, microphone or file-wide permission prompt. Check content fits in portrait/landscape and navigation bars/cutout.
 3. Overview: battery, memory, storage and thermal status populate; inaccessible CPU values show N/A. Validate against ADB without expecting exact simultaneous measurements.
 4. Instruments: move/lay phone flat; inclination approximates 0 / 90 / 180 degrees for stationary positions. Cover light sensor, change pressure if practical, inspect sensor age and plot. Confirm unavailable sensors are N/A, no made-up values. Test relative altitude zero.
 5. Hardware: renderer and display shown, inventory matches available phone sensors; USB count changes with a supported USB accessory after manual refresh. Disconnect accessory and refresh. NO vehicle connection is required.

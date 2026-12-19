@@ -13,5 +13,13 @@ final class DiagnosticMath {
         if(!Double.isFinite(pressure)||!Double.isFinite(reference)||pressure<=0||reference<=0)return Double.NaN;
         return 44330*(1-Math.pow(pressure/reference,0.1903));
     }
+    /** Returns next/previous category, or -1 for a rejected or out-of-range gesture. */
+    static int swipeTarget(int current,int count,float dx,float dy,float minimum,float dominance) {
+        if(current<0||current>=count||count<=0||!Float.isFinite(dx)||!Float.isFinite(dy))return -1;
+        float ax=Math.abs(dx),ay=Math.abs(dy);
+        if(ax<minimum||ax<=ay*dominance)return -1;
+        int next=current+(dx<0?1:-1);
+        return next>=0&&next<count?next:-1;
+    }
     private DiagnosticMath(){}
 }

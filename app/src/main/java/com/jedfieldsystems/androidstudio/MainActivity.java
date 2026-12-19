@@ -36,6 +36,13 @@ public class MainActivity extends Activity implements SensorEventListener {
     private UsbManager usb;
     private LinearLayout root, page, nav;
     private ScrollView pageScroll;
+    private HorizontalScrollView navScroll;
+    private TouchGrid activeTouchGrid;
+    private float swipeX, swipeY;
+    private boolean swipeArmed, swipeCaptured;
+    private int swipeTarget=-1;
+    private long lastChartAt, lastRecordAt;
+    private static final long SYSTEM_POLL_MS=500, INSTRUMENT_REFRESH_MS=100, CHART_POLL_MS=250, RECORD_POLL_MS=1000;
     private double pressureRef=Double.NaN;
     private TextView status, dashBattery, dashMemory, dashCpu, dashThermal, instrumentText, recorderText, gpuText;
     private Trend trend;
@@ -57,10 +64,27 @@ public class MainActivity extends Activity implements SensorEventListener {
         @Override public void run(){
             if(!foreground) return;
             snap=collect();
-            if(recording) appendSample();
             refresh();
-            if(trend!=null && tab==1) trend.push(metric(selectedMetric));
-            timer.postDelayed(this,1000);
+            timer.postDelayed(this,SYSTEM_POLL_MS);
+        }
+    };
+    private final Runnable instrumentTick=new Runnable(){
+        @Override public void run(){
+            if(!foreground)return;
+            long now=SystemClock.elapsedRealtime();
+            if(tab==1){
+                refreshInstruments();
+                if(trend!=null && now-lastChartAt>=CHART_POLL_MS){
+                    trend.push(metric(selectedMetric));
+                    lastChartAt=now;
+                }
+            }
+            if(recording && now-lastRecordAt>=RECORD_POLL_MS){
+                lastRecordAt=now;
+                appendSample();
+                refreshRecordingStatus();
+            }
+            timer.postDelayed(this,INSTRUMENT_REFRESH_MS);
         }
     };
     static final class Reading {
@@ -103,7 +127,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         TextView title=label("JFS  /  ANDROID DIAGNOSTICS",19,TEAL,true);
         root.addView(title);
         status=label("Starting sensor services…",12,MUTED,false);root.addView(status);
-        HorizontalScrollView bar=new HorizontalScrollView(this);bar.setFillViewport(false);bar.setHorizontalScrollBarEnabled(false);
+        HorizontalScrollView bar=new HorizontalScrollView(this);navScroll=bar;bar.setFillViewport(false);bar.setHorizontalScrollBarEnabled(false);
         nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);bar.addView(nav);
         LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(-1,dp(52));nlp.topMargin=dp(10);root.addView(bar,nlp);
         pageScroll=new ScrollView(this);pageScroll.setFillViewport(true);page=column(BG);pageScroll.addView(page);
@@ -115,15 +139,81 @@ public class MainActivity extends Activity implements SensorEventListener {
         super.onResume();foreground=true;readings.clear();previousCpu.clear();
         if(sm!=null)for(Sensor s:sensors.values())sm.registerListener(this,s,SensorManager.SENSOR_DELAY_UI);
         if(tab==4)showTab(4);
-        timer.removeCallbacks(tick);timer.post(tick);
+        timer.removeCallbacks(tick);timer.removeCallbacks(instrumentTick);
+        lastChartAt=0;
+        if(trend!=null)trend.clear();
+        timer.post(tick);timer.post(instrumentTick);
     }
     @Override protected void onPause(){
-        foreground=false;timer.removeCallbacks(tick);if(sm!=null)sm.unregisterListener(this);
+        foreground=false;timer.removeCallbacks(tick);timer.removeCallbacks(instrumentTick);resetSwipe();if(sm!=null)sm.unregisterListener(this);
         if(recording)stopRecording("Stopped when app left foreground");
         if(tone!=null){tone.release();tone=null;}
         super.onPause();
     }
-    @Override protected void onDestroy(){timer.removeCallbacks(tick);super.onDestroy();}
+    @Override protected void onDestroy(){timer.removeCallbacks(tick);timer.removeCallbacks(instrumentTick);super.onDestroy();}
+
+    // Activity-level gesture routing lets a deliberate horizontal swipe navigate from any
+    // normal content area. Vertical scrolling, multi-touch, and the touch-test grid keep
+    // their native gesture handling. Cancel child delivery before claiming a page swipe.
+    private void resetSwipe(){swipeArmed=false;swipeCaptured=false;swipeTarget=-1;}
+    private boolean startsInTouchGrid(MotionEvent e){
+        if(activeTouchGrid==null || !activeTouchGrid.isShown())return false;
+        Rect r=new Rect();
+        if(!activeTouchGrid.getGlobalVisibleRect(r))return false;
+        int[] rootOnScreen=new int[2];
+        activeTouchGrid.getRootView().getLocationOnScreen(rootOnScreen);
+        r.offset(rootOnScreen[0],rootOnScreen[1]);
+        return r.contains((int)e.getRawX(),(int)e.getRawY());
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent e){
+        final int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+            resetSwipe();swipeX=e.getRawX();swipeY=e.getRawY();
+            swipeArmed=!startsInTouchGrid(e);
+            return super.dispatchTouchEvent(e);
+        }
+        if(action==MotionEvent.ACTION_POINTER_DOWN || e.getPointerCount()>1){
+            swipeArmed=false;
+            if(swipeCaptured){swipeTarget=-1;return true;}
+            return super.dispatchTouchEvent(e);
+        }
+        if(action==MotionEvent.ACTION_CANCEL){
+            boolean consumed=swipeCaptured;resetSwipe();
+            return consumed || super.dispatchTouchEvent(e);
+        }
+        if(!swipeArmed && !swipeCaptured)return super.dispatchTouchEvent(e);
+        float dx=e.getRawX()-swipeX, dy=e.getRawY()-swipeY;
+        float ax=Math.abs(dx), ay=Math.abs(dy);
+        if(action==MotionEvent.ACTION_MOVE && !swipeCaptured){
+            // Once clearly vertical, keep scrolling; don't steal the gesture later.
+            if(ay>dp(18) && ay>ax*1.25f){
+                swipeArmed=false;return super.dispatchTouchEvent(e);
+            }
+            if(ax>=dp(64) && ax>ay*1.5f){
+                int next=DiagnosticMath.swipeTarget(tab,tabs.length,dx,dy,dp(64),1.5f);
+                if(next>=0 && next<tabs.length){
+                    swipeCaptured=true;swipeTarget=next;
+                    MotionEvent cancel=MotionEvent.obtain(e);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    try{super.dispatchTouchEvent(cancel);}finally{cancel.recycle();}
+                    return true;
+                }
+                swipeArmed=false;
+            }
+        }
+        if(swipeCaptured){
+            if(action==MotionEvent.ACTION_UP){
+                int target=swipeTarget;
+                boolean valid=target>=0 && target<tabs.length
+                    && target==DiagnosticMath.swipeTarget(tab,tabs.length,dx,dy,dp(64),1.25f);
+                resetSwipe();
+                if(valid)showTab(target);
+            }
+            return true;
+        }
+        if(action==MotionEvent.ACTION_UP)resetSwipe();
+        return super.dispatchTouchEvent(e);
+    }
     @Override public void onSensorChanged(SensorEvent e){readings.put(e.sensor.getType(),new Reading(e));}
     @Override public void onAccuracyChanged(Sensor s,int accuracy){}
 
@@ -154,12 +244,18 @@ public class MainActivity extends Activity implements SensorEventListener {
         b.setOnClickListener(v->action.run());
     }
     private void showTab(int i){
-        tab=i;page.removeAllViews();pageScroll.scrollTo(0,0);nav.removeAllViews();dashBattery=dashMemory=dashCpu=dashThermal=instrumentText=recorderText=gpuText=null;trend=null;gauge=null;
+        tab=i;activeTouchGrid=null;page.removeAllViews();pageScroll.scrollTo(0,0);nav.removeAllViews();dashBattery=dashMemory=dashCpu=dashThermal=instrumentText=recorderText=gpuText=null;trend=null;gauge=null;
         for(int j=0;j<tabs.length;j++){
             final int k=j;TextView b=label(tabs[j],14,j==i?BG:MUTED,true);
             b.setGravity(Gravity.CENTER);b.setPadding(dp(14),0,dp(14),0);
             b.setBackground(bg(j==i?TEAL:PANEL,0,12));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(42));lp.rightMargin=dp(6);nav.addView(b,lp);b.setOnClickListener(v->showTab(k));
         }
+        View selectedTab=nav.getChildAt(i);
+        navScroll.post(()->{
+            if(tab==i && selectedTab!=null && selectedTab.getParent()==nav)
+                navScroll.smoothScrollTo(Math.max(0,selectedTab.getLeft()-dp(8)),0);
+        });
+        lastChartAt=0;
         switch(i){
             case 0: overview();break;
             case 1: instruments();break;
@@ -171,7 +267,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         refresh();
     }
     private void overview(){
-        heading("Device overview");hint(Build.MANUFACTURER+"  •  "+Build.MODEL+"  •  Android "+Build.VERSION.RELEASE);
+        heading("Device overview");hint(Build.MANUFACTURER+"  •  "+Build.MODEL+"  •  Android "+Build.VERSION.RELEASE+"\nSwipe left or right to change categories.");
         dashBattery=body(card("ELECTRICAL"),"Waiting for battery…");
         dashCpu=body(card("PROCESSOR / LIVE"),"Waiting for sample…");
         dashMemory=body(card("MEMORY & STORAGE"),"Waiting for sample…");
@@ -179,7 +275,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         hint("Live app-accessible readings. Unsupported privileged values are not estimated. For deep system diagnostics import a PC capture under ADB.");
     }
     private void instruments(){
-        heading("Sensor instruments");hint("Live foreground sensor events • latest readings, not cached ADB logs");
+        heading("Sensor instruments");hint("Live sensors • 10 Hz display target; actual hardware event rate varies");
         LinearLayout b=card("ORIENTATION");
         gauge=new Gauge();b.addView(gauge,new LinearLayout.LayoutParams(-1,dp(190)));
         instrumentText=body(b,"Waiting for sensors…");
@@ -188,12 +284,12 @@ public class MainActivity extends Activity implements SensorEventListener {
             if(!Double.isFinite(pressure)||pressure<=0){toast("Pressure sensor unavailable");return;}
             pressureRef=pressure;if(trend!=null&&selectedMetric==14)trend.clear();refresh();
         });
-        LinearLayout chart=card("LIVE TREND · LAST 90 SAMPLES");
+        LinearLayout chart=card("LIVE TREND · LAST 90 SAMPLES (~22 s)");
         Spinner selector=new Spinner(this);ArrayAdapter<String> aa=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,metrics);
         selector.setAdapter(aa);selector.setSelection(selectedMetric);chart.addView(selector);
         trend=new Trend();chart.addView(trend,new LinearLayout.LayoutParams(-1,dp(190)));
         selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-            public void onItemSelected(AdapterView<?> p,View v,int pos,long id){selectedMetric=pos;if(trend!=null){trend.clear();trend.push(metric(pos));}}
+            public void onItemSelected(AdapterView<?> p,View v,int pos,long id){selectedMetric=pos;lastChartAt=0;if(trend!=null){trend.clear();trend.push(metric(pos));lastChartAt=SystemClock.elapsedRealtime();}}
             public void onNothingSelected(AdapterView<?> parent){}
         });
         hint("Compass is magnetic north in the device's natural coordinate frame; near metal or magnets it can be inaccurate. Inclination includes gravity and assumes a stationary device. Altitude is relative to a user-set pressure baseline, not GPS elevation; weather changes alter it. Total acceleration includes gravity. Sensor values are approximate, not calibrated instruments.");
@@ -244,7 +340,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         heading("Interactive hardware tests");hint("User-initiated tests only. Results are observational, not automatic pass/fail certifications.");
         LinearLayout t=card("TOUCHSCREEN");
         body(t,"Trace your finger across the grid. A cell turns teal when touched; test the visible area, not system-reserved edges.");
-        TouchGrid g=new TouchGrid();t.addView(g,new LinearLayout.LayoutParams(-1,dp(320)));button(t,"Reset grid",g::reset);
+        TouchGrid g=new TouchGrid();activeTouchGrid=g;t.addView(g,new LinearLayout.LayoutParams(-1,dp(320)));button(t,"Reset grid",g::reset);
         LinearLayout d=card("DISPLAY");
         body(d,"Tap a solid color and visually inspect the active display area. Tap the color screen to close.");
         for(int c:new int[]{Color.RED,Color.GREEN,Color.BLUE,Color.WHITE,Color.BLACK}){
@@ -281,7 +377,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         button(b,"Start new recording",()->{
             if(recording){toast("A session is already running");return;}
             csv=new StringBuilder("timestamp_utc,elapsed_ms,battery_percent,voltage_v,battery_temp_c,current_ma,charge_mah,available_ram_mib,storage_free_gib,cpu_total_percent,accel_x_m_s2,accel_y_m_s2,accel_z_m_s2,accel_age_ms,gyro_x_rad_s,gyro_y_rad_s,gyro_z_rad_s,gyro_age_ms,magnetic_x_ut,magnetic_y_ut,magnetic_z_ut,mag_age_ms,pressure_hpa,pressure_age_ms,light_lux,light_age_ms,proximity_cm,proximity_age_ms,inclination_deg,magnetic_heading_deg,total_accel_g,linear_accel_g,altitude_reference_hpa,relative_altitude_m\n");
-            sampleCount=0;startElapsed=SystemClock.elapsedRealtime();
+            sampleCount=0;startElapsed=SystemClock.elapsedRealtime();lastRecordAt=startElapsed-RECORD_POLL_MS;
             sessionName="JFS_"+new SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+".csv";
             recording=true;recordNote="Recording";refresh();
         });
@@ -410,7 +506,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         try(BufferedReader r=new BufferedReader(new FileReader(file))){String x=r.readLine();return x==null?"":x.trim();}catch(Exception e){return "";}
     }
     private void refresh(){
-        if(status!=null)status.setText("v0.1.0  •  "+(foreground?"LIVE / STANDALONE":"PAUSED")+"  •  "+(recording?"REC "+sampleCount:"LOCAL / OFFLINE"));
+        if(status!=null)status.setText("v0.1.1  •  "+(foreground?"LIVE / STANDALONE":"PAUSED")+"  •  "+(recording?"REC "+sampleCount:"LOCAL / OFFLINE"));
         if(dashBattery!=null)dashBattery.setText(fmt(snap.battery,0)+" %    "+snap.batteryState+" / "+snap.plugged+"\nVoltage "+fmt(snap.voltage,3)+" V  •  Current "+fmt(snap.current,0)+" mA\nBattery "+fmt(snap.temp,1)+" °C  •  Charge "+fmt(snap.charge,0)+" mAh\nHealth: "+snap.health);
         if(dashMemory!=null)dashMemory.setText("Available RAM  "+fmt(snap.memAvailable/1073741824,2)+" / "+fmt(snap.memTotal/1073741824,2)+" GiB\nAvailable storage  "+fmt(snap.diskFree/1073741824,1)+" / "+fmt(snap.diskTotal/1073741824,1)+" GiB");
         if(dashThermal!=null)dashThermal.setText("Android thermal status: "+snap.thermal+"\nBattery sensor: "+fmt(snap.temp,1)+" °C\nIndividual CPU/GPU thermal HAL sensors: ADB capture only");
@@ -420,6 +516,10 @@ public class MainActivity extends Activity implements SensorEventListener {
             if(clocks.isEmpty()||cpuLoad.isEmpty())b.append("\nN/A = restricted or not sampled. ADB snapshot can expose deeper counters.");
             dashCpu.setText(b);
         }
+        refreshInstruments();
+        refreshRecordingStatus();
+    }
+    private void refreshInstruments(){
         if(gauge!=null)gauge.invalidate();
         if(instrumentText!=null){
             instrumentText.setText("Inclination  "+fmt(inclination(),1)+"°  •  Magnetic heading  "+fmt(headingMag(),1)+"°\n"+
@@ -433,6 +533,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             "Total acceleration  "+fmt(magnitude(Sensor.TYPE_ACCELEROMETER)/9.80665,3)+" g · linear "+fmt(magnitude(Sensor.TYPE_LINEAR_ACCELERATION)/9.80665,3)+" g\n"+
             "Relative altitude  "+fmt(DiagnosticMath.relativeAltitude(value(Sensor.TYPE_PRESSURE,0),pressureRef),1)+" m (reference "+fmt(pressureRef,2)+" hPa)");
         }
+    }
+    private void refreshRecordingStatus(){
         if(recorderText!=null)recorderText.setText(recording?"RECORDING   "+sampleCount+" / "+MAX_SAMPLES+" samples":recordNote+(selectedSession!=null?"\nSelected: "+selectedSession.getName():""));
     }
     private String tri(String name,int type,String unit){return name+"  ["+fmt(value(type,0),2)+", "+fmt(value(type,1),2)+", "+fmt(value(type,2),2)+"] "+unit+" · age "+fmt(ageMs(type)/1000,1)+" s";}
